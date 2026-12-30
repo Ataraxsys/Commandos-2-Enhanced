@@ -89,6 +89,18 @@ Everything about graphics is in **Options > Graphics options** in the game. Sett
 | `interface_scale`, `cursor_scale` | percent, for example `300`; `9900` is the largest that fits |
 | `filter_textures`, `filter_3d`, `filter_2d` | `0` off, `1` linear, `2` sharp bilinear, `3` FSR 1 |
 
+### 3D rendering levels
+
+The same scene in 4K, zoomed in, with only `render_3d` changing. Lower levels keep the pixelated look of the original game, `max` renders at screen resolution. Level `3` (x2) is not shown.
+
+**No filter** (default)
+
+![3D rendering levels, no filter](images/render_3d.png)
+
+**Sharp bilinear** (`filter_textures=2`, `filter_3d=2`)
+
+![3D rendering levels, sharp bilinear](images/render_3d_sharp_bilinear.jpg)
+
 ### Optional changes
 
 These change the base game, so they are off by default. Set them to `1` in `comm2enhanced.ini`, then restart the game.
