@@ -16,10 +16,12 @@ A higher resolution alone would leave you with a tiny interface and tiny soldier
 - **Fluid controls**: the mouse and camera follow your screen's refresh rate, and the wheel zooms smoothly.
 - **Ready on first start**: resolution and interface size are chosen from your screen.
 
+Until now, widescreen meant hex-editing `comm2.exe`. 1280x720 was the practical limit: 1920x1080 brought severe bugs and a tiny interface.
+
 | | Original game (GOG) | With the mod |
 |---|---|---|
 | Highest resolution | 1280x1024 | 3840x2160 |
-| Widescreen (16:9) | no | yes |
+| Widescreen (16:9) | only by hex-editing the exe, up to 1280x720 in practice | yes, up to 3840x2160 |
 | Mouse, camera and zoom | 25 frames per second | your screen's refresh rate |
 | Game speed and animations | 25 frames per second | 25 frames per second, unchanged |
 
