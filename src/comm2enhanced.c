@@ -62,8 +62,9 @@ static void vp(void *s, void *n)
 typedef void(APIENTRY *PSUB)(void);
 #define GLF(X)                                                                                                                             \
     X(PFNGLUNIFORM3FPROC, glUniform3f)                                                                                                     \
-    X(PFNGLUNIFORMMATRIX3FVPROC, glUniformMatrix3fv) X(PFNGLBLENDFUNCSEPARATEPROC, glBlendFuncSeparate) X(                                 \
-        PFNGLFRAMEBUFFERTEXTURE2DPROC, glFramebufferTexture2D) X(PFNGLUNIFORM1FPROC, glUniform1f) X(PFNGLCREATESHADERPROC, glCreateShader) \
+    X(PFNGLUNIFORMMATRIX3FVPROC, glUniformMatrix3fv)                                                                                       \
+    X(PFNGLBLENDFUNCSEPARATEPROC, glBlendFuncSeparate)                                                                                     \
+    X(PFNGLFRAMEBUFFERTEXTURE2DPROC, glFramebufferTexture2D) X(PFNGLUNIFORM1FPROC, glUniform1f) X(PFNGLCREATESHADERPROC, glCreateShader)   \
         X(PFNGLSHADERSOURCEPROC, glShaderSource) X(PFNGLCOMPILESHADERPROC, glCompileShader) X(                                             \
             PFNGLGETSHADERINFOLOGPROC, glGetShaderInfoLog) X(PFNGLCREATEPROGRAMPROC, glCreateProgram)                                      \
             X(PFNGLATTACHSHADERPROC, glAttachShader) X(PFNGLLINKPROGRAMPROC, glLinkProgram) X(PFNGLGETPROGRAMIVPROC, glGetProgramiv) X(    \
@@ -153,8 +154,8 @@ static const char *FB = "#version 130\nin vec2 uv;uniform sampler2D tx;out vec4 
 static const char *FM =
     "#version 130\nin vec2 uv;uniform sampler2D tx;uniform sampler2D oc;uniform sampler2D mp;uniform vec4 S;uniform vec4 O;out vec4 "
     "c;\n" TXB LIB "void main(){vec2 e=uv*S.xy,dx=dFdx(e),dy=dFdy(e);ivec2 i=ivec2(clamp(floor(e),vec2(0),S.xy-1.));vec3 "
-                   "g=texelFetch(tx,i,0).rgb;if(any(notEqual(g,texelFetch(oc,i,0).rgb))||(fl>0&&O.z==1.)){c=vec4(F(tx,e,ivec2(S.xy),dx,dy)."
-                   "rgb,1);return;}\n"
+    "g=texelFetch(tx,i,0).rgb;if(any(notEqual(g,texelFetch(oc,i,0).rgb))||(fl>0&&O.z==1.)){c=vec4(F(tx,e,ivec2(S.xy),dx,dy)."
+    "rgb,1);return;}\n"
     "vec2 q=O.xy+e/O.z;c=vec4(F(mp,q,ivec2(S.zw),dx/O.z,dy/O.z).rgb,1);}";
 /* underwater ripple: each line of the room is shifted the way 0x433070 does it */
 static const char *FO = "#version 130\nin vec2 uv;uniform sampler2D tx;uniform sampler2D oc;uniform vec4 S;uniform vec4 O;uniform vec4 "
@@ -1713,8 +1714,67 @@ static void exact_(Vu *v, u32 e)
     v->ex = 1;
     memcpy(v->P, q, 12);
 }
-/* ground marker (selected character, cursor) in a room: the game draws it in its 2D picture; it is kept apart so that it follows its
- * character between two frames */
+/* outdoors: positions are rounded to the map pixel. The map is seen at 40 degrees from one of four sides: which one, and the origin, are
+ * deduced from the rounded positions themselves */
+static struct {
+    u32 g;
+    int mort;
+    float b[4][4]; /* for each side: smallest and largest difference in x, in y */
+} pv_[8];
+static void dehors(Vu *v, u32 e)
+{
+    static int suiv;
+    if (!ca_ok || fabsf(v->s - ca_z) > .001f || !ok((void *)e, 0x20)) return;
+    float *q = (float *)(e + ((*(u32 *)e >> 5) & 1 ? 8 : 0x14));
+    if (!(fabsf(q[0]) < 1e5f && fabsf(q[1]) < 1e5f && fabsf(q[2]) < 1e5f)) return;
+    int k;
+    for (k = 0; k < 8 && pv_[k].g != ca_g; k++);
+    if (k == 8) {
+        k = suiv++ % 8;
+        pv_[k].g = ca_g;
+        pv_[k].mort = 15;
+    }
+    if (pv_[k].mort == 15) { /* new map, or origin moved */
+        pv_[k].mort = 0;
+        for (int i = 0; i < 4; i++) {
+            pv_[k].b[i][0] = pv_[k].b[i][2] = 1e9f;
+            pv_[k].b[i][1] = pv_[k].b[i][3] = -1e9f;
+        }
+    }
+    float X = (v->x - ca_x) / ca_z, Y = (v->y - ca_y) / ca_z, ch = q[2] * .7660444f;
+    if (fabsf(X - floorf(X + .5f)) > .05f || fabsf(Y - floorf(Y + .5f)) > .05f) return;
+    float P[4][2] = {{q[0], -q[1]}, {q[1], q[0]}, {-q[0], q[1]}, {-q[1], -q[0]}};
+    int bon = -1, n = 0;
+    for (int i = 0; i < 4; i++) {
+        if (pv_[k].mort >> i & 1) continue;
+        P[i][1] = P[i][1] * .6427876f - ch;
+        float *b = pv_[k].b[i], dx = X - P[i][0], dy = Y - P[i][1], x0 = min(b[0], dx), x1 = max(b[1], dx), y0 = min(b[2], dy),
+              y1 = max(b[3], dy);
+        if (x1 - x0 > 1.05f || y1 - y0 > 1.05f) {
+            pv_[k].mort |= 1 << i;
+            if (TEST) L("outdoor view %x: side %d excluded by %g %g\n", ca_g, i, x1 - x0, y1 - y0);
+            continue;
+        }
+        b[0] = x0;
+        b[1] = x1;
+        b[2] = y0;
+        b[3] = y1;
+        bon = i;
+        n++;
+    }
+    if (n != 1) return;
+    float *b = pv_[k].b[bon];
+    X = P[bon][0] + (b[0] + b[1]) / 2 - X;
+    Y = P[bon][1] + (b[2] + b[3]) / 2 - Y;
+    v->mdx = X;
+    v->mdy = Y;
+    v->x += X * ca_z;
+    v->y += Y * ca_z;
+    v->ex = 1;
+    memcpy(v->P, q, 12);
+}
+/* ground marker (selected character, cursor) in a room, or outdoors: the game draws it in its 2D picture; it is kept apart so that it
+ * follows its character between two frames */
 #define NREP 8
 static struct {
     GLuint t;
@@ -1725,7 +1785,9 @@ static struct {
 static int nrep, rep_id = -1;
 static int repere(u32 *a, u32 ecx)
 {
-    if (!pi_m || !ca_ok || ui_cur >= 0 || nvu >= 249) return 0;
+    if (!ca_ok || ui_cur >= 0 || nvu >= 249 || !ok((void *)a[4], 40)) return 0;
+    /* outdoors: only the ring of the selected character, the other pictures are part of the scenery */
+    if (!pi_m && (*(u32 *)a[4] != 0xae6b2c || ((u32 *)a[4])[1] != 36 || ((u32 *)a[4])[2] != 26)) return 0;
     if (rep_id != ca_id) {
         rep_id = ca_id;
         nrep = 0;
@@ -1839,8 +1901,10 @@ static int rep_suit(Vu *v)
         if (vu[k].ex && !vu[k].rep && !vu[k].con && fabsf(vu[k].xr - v->xr) < .05f && fabsf(vu[k].yr - v->yr) < .05f) return k;
     return -1;
 }
+static int pa_sans_repere(u32 *a);
 static u32 __cdecl colle(u32 *a, u32 ecx)
 {
+    if (a[0] == 0x94195c && pa_sans_repere(a)) return 1;
     if (a[0] == 0x94195c && actif && rc && GetCurrentThreadId() == tid && !neuf && repere(a, ecx)) return 1;
     if (a[0] == 0x9465d0) return actif && rc && GetCurrentThreadId() == tid ? contour(a, ecx) : 0;
     if (!actif && GetCurrentThreadId() == tid) nouvelle();
@@ -2002,12 +2066,12 @@ static u32 __cdecl colle(u32 *a, u32 ecx)
             }
             if (bon) {
                 v->demi = demi;
-                v->cle = a[0] == 0x93daa7 ? a[65] : 0;
+                v->cle = a[0] == 0x93daa7 ? a[pi_m ? 65 : 14] : 0;
                 v->ex = v->rep = 0;
                 v->mdx = v->mdy = 0;
                 v->xr = x;
                 v->yr = y;
-                if (v->cle && ui_cur < 0 && !por) exact_(v, v->cle);
+                if (v->cle && ui_cur < 0 && !por) pi_m ? exact_(v, v->cle) : dehors(v, v->cle);
                 if (m->piece && !ca_ok && !pi_m && ui_cur < 0 && fe[1] == 0 && fe[2] == 0 && fe[3] == W && fe[4] == H) {
                     pi_m = m;
                     memcpy(pi_R, m->R, sizeof pi_R);
@@ -2725,10 +2789,20 @@ int c_objet(u32 *a, u32 ecx)
     return ui_borne(q) && cu_trait(8, tr_plat, ecx, a + 1, 10, q);
 }
 /* mouse: position on screen (game coordinates) -> position to give to the game */
+static int pa_hd(void);
+static void pa_cadre(float *x, float *f);
 static void souris(float gx, float gy, int *x, int *y)
 {
     int px = (int)floorf(gx), py = (int)floorf(gy), t = 0;
-    if (uion && ui_act() && actif) {
+    if (pa_hd()) {
+        float x0, f;
+        pa_cadre(&x0, &f);
+        px = (int)floorf((gx - x0) / f);
+        py = (int)floorf(gy / f);
+        px = px < 0 ? 0 : px > 639 ? 639 : px;
+        py = py < 0 ? 0 : py > 479 ? 479 : py;
+        t = 1;
+    } else if (uion && ui_act() && actif) {
         int bas = ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON)) & 0x8000) != 0;
         if (!bas) so_pris = 0;
         if (so_pris != 1)
@@ -3453,7 +3527,7 @@ static void mkfbo(int k, int ms)
     pglFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, cib[k].d);
     L("target %d %dx%d x%d status %x\n", k, vw, vh, ms, pglCheckFramebufferStatus(GL_FRAMEBUFFER));
 }
-static void t_lance(void), t_arrete(void);
+static void t_lance(void), t_arrete(void), rt_oubli(void);
 static int glinit(void)
 {
     if (rc && rcw == hw) return 1;
@@ -3464,6 +3538,7 @@ static int glinit(void)
         rc = 0;
         ntx = 0;
         en_oubli();
+        rt_oubli();
         memset(cib, 0, sizeof cib);
         for (int i = 0; i < 4096; i++)
             while (tab[i]) oubli(tab[i]->spr);
@@ -3619,8 +3694,8 @@ static void attr(void)
     pglVertexAttribPointer(1, 2, GL_FLOAT, 0, 20, (void *)12);
 }
 /* stencil: a pixel already in shadow is not darkened twice; opaque pixels clear the mark */
-/* rt_on: drawing an in-between view; rt_R turns the orientation of the current frame into the wanted one (no perspective: exact
- * computation) */
+/* rt_on: drawing an in-between view, 1 for a rotating room, 2 when only the characters move; rt_R turns the orientation of the current
+ * frame into the wanted one (no perspective: exact computation) */
 static int rt_on;
 static float rt_R[9];
 static void rt_mat(Mod *m, int on)
@@ -3645,7 +3720,7 @@ static void rt_mat(Mod *m, int on)
 }
 static void lots(Mod *m, int o, int demi)
 {
-    int rt = rt_on && m->piece;
+    int rt = rt_on == 1 && m->piece;
     if (rt) {
         rt_mat(m, 1);
         pglUniform1i(uBo, 1);
@@ -3762,7 +3837,7 @@ static void onde4k(Vu *v, int base)
     pglUseProgram(ponde);
     pglUniform4f(wS, c_w * c_p, c_h * c_p, c_w, c_h);
     pglUniform4f(wO, v->ox_, v->oy_, v->bw, v->bh);
-    pglUniform4f(wB, v->bx, v->by, rt_on, 0);
+    pglUniform4f(wB, v->bx, v->by, rt_on == 1, 0);
     pglUniform4f(wT, v->x - (int)v->m->ox * v->s, v->y - (int)v->m->oy * v->s, v->s, v->ph);
     glBindTexture(GL_TEXTURE_2D, tonde);
     glDrawArrays(GL_TRIANGLE_STRIP, base, 4);
@@ -3785,6 +3860,11 @@ static float phase(float v, float p)
     v = fmodf(v, p);
     return v > 0 ? v - p : v;
 }
+/* models of the target that have their own grid: box and grid origin, in game pixels. None: the whole target is one grid */
+static struct {
+    float b[4], x, y;
+} c_l[250];
+static int c_nl;
 static void cib_vide(void)
 {
     glEnable(GL_SCISSOR_TEST);
@@ -3855,10 +3935,67 @@ static void cib_fin(int base, int X, int Y, int LX, int LY)
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     pglUseProgram(ptet);
     pglUniform4f(cS, W, H, c_w, c_h);
-    pglUniform3f(cD, c_x, c_y, c_p);
-    glDrawArrays(GL_TRIANGLE_STRIP, base, 4);
+    if (!c_nl) {
+        pglUniform3f(cD, c_x, c_y, c_p);
+        glDrawArrays(GL_TRIANGLE_STRIP, base, 4);
+    }
+    for (int i = 0; i < c_nl; i++) {
+        float *b = c_l[i].b, k = (float)vw / W, l = (float)vh / H;
+        int x0 = (int)floorf(b[0] * k), x1 = (int)ceilf(b[2] * k), y0 = (int)floorf(b[1] * l), y1 = (int)ceilf(b[3] * l);
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (x1 > vw) x1 = vw;
+        if (y1 > vh) y1 = vh;
+        if (x1 <= x0 || y1 <= y0) continue;
+        pglUniform3f(cD, c_l[i].x, c_l[i].y, c_p);
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(x0, vh - y1, x1 - x0, y1 - y0);
+        glDrawArrays(GL_TRIANGLE_STRIP, base, 4);
+    }
+    glDisable(GL_SCISSOR_TEST);
+    c_nl = 0;
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glDisable(GL_BLEND);
+}
+static void cib_grille(float x, float y)
+{
+    c_x = x;
+    c_y = y;
+    pglUseProgram(ponde);
+    pglUniform2f(wG, x, y);
+    pglUseProgram(prog);
+    pglUniform4f(uG, x, y, c_w * c_p, c_h * c_p);
+}
+/* next model, box b, grid x,y. Models far enough from each other share the target; on overlap, what is there is placed first */
+static void cib_place(float *b, float x, float y, int base)
+{
+    float e = 4 * c_p, u[4] = {b[0], b[1], b[2], b[3]};
+    int la = -1, refait = 0;
+    for (int t = 0; t < 2 && !refait; t++) /* again with the enlarged box */
+        for (int i = 0; i < c_nl; i++) {
+            float *a = c_l[i].b;
+            if (i == la || u[0] >= a[2] + e || u[2] + e <= a[0] || u[1] >= a[3] + e || u[3] + e <= a[1]) continue;
+            if (la >= 0 || fabsf(c_l[i].x - x) > 1e-3f || fabsf(c_l[i].y - y) > 1e-3f) {
+                refait = 1;
+                break;
+            }
+            la = i;
+            u[0] = min(u[0], a[0]);
+            u[1] = min(u[1], a[1]);
+            u[2] = max(u[2], a[2]);
+            u[3] = max(u[3], a[3]);
+        }
+    if (refait || c_nl >= 249) {
+        cib_fin(base, 0, 0, vw, vh);
+        cib_debut(c_p, -c_p, -c_p);
+        la = -1;
+        memcpy(u, b, sizeof u);
+    }
+    if (la < 0) la = c_nl++;
+    memcpy(c_l[la].b, u, sizeof u);
+    c_l[la].x = x;
+    c_l[la].y = y;
+    cib_grille(x, y);
 }
 static void contour4k(Vu *v, int o);
 static void cadre(Vu *v)
@@ -4132,7 +4269,7 @@ static void t_quad(GLuint t, float x0, float y0, float x1, float y1, float w, fl
     glVertex2f(x1, y1);
     glEnd();
 }
-static void t_scene(Tr *s, float x, float y, float z, int bord)
+static void t_scene(Tr *s, GLuint tex, float x, float y, float z, int bord)
 {
     float k = (float)s->w / s->W, kv = (float)s->h / s->H, r = s->cam ? z / s->z : 1, X = s->cam ? (x - s->x * r) * k : 0,
           Y = s->cam ? (y - s->y * r) * kv : 0;
@@ -4142,7 +4279,7 @@ static void t_scene(Tr *s, float x, float y, float z, int bord)
         Y = floorf(Y + .5f);
         r = 1;
     }
-    t_quad(s->t[0], X, Y, X + s->w * r, Y + s->h * r, s->w, s->h, zo && op_f2, bord);
+    t_quad(tex, X, Y, X + s->w * r, Y + s->h * r, s->w, s->h, zo && op_f2, bord);
 }
 /* scope lens, centred on the cursor: reads the picture already assembled. As in the game (0x90be30), each point is the average of its
  * neighbours in the lens, at the scale of a map pixel; otherwise the enlarged pixels make shimmering squares */
@@ -4236,9 +4373,11 @@ static int t_compose(int force)
     if (s->cam) t_camera(t, &x, &y, &z);
     if (s->rot && t_prec >= 0) {
         double a = (t - t_t0) / t_T;
-        x = s->x;
-        y = s->y;
-        z = s->z;
+        if (s->rot == 1) {
+            x = s->x;
+            y = s->y;
+            z = s->z;
+        }
         if (a < 1) {
             vue = tr_[t_prec].t[0];
             for (int k = 0; k < s->nk; k++)
@@ -4293,11 +4432,17 @@ static int t_compose(int force)
     glOrtho(0, s->w, s->h, 0, -1, 1);
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
-    if (s->cam && t_prec >= 0 && (x != s->x || y != s->y || z != s->z)) t_scene(&tr_[t_prec], x, y, z, 1);
-    if (vue)
+    int glisse = s->cam && t_prec >= 0 && (x != s->x || y != s->y || z != s->z);
+    Tr *p_ = t_prec >= 0 ? &tr_[t_prec] : 0;
+    if (vue && s->rot == 1)
         t_quad(vue, 0, 0, s->w, s->h, s->w, s->h, 0, 0);
-    else
-        t_scene(s, x, y, z, 0);
+    else if (vue && vue == p_->t[0]) { /* first in-between view not ready yet */
+        if (glisse) t_scene(s, s->t[0], x, y, z, 1);
+        t_scene(p_, vue, x, y, z, 0);
+    } else {
+        if (glisse) t_scene(p_, p_->t[0], x, y, z, 1);
+        t_scene(s, vue ? vue : s->t[0], x, y, z, 0);
+    }
     if (s->bd > 0) {
         glClearColor(0, 0, 0, 1);
         glScissor(s->vx, b, s->w, s->bd);
@@ -4314,6 +4459,41 @@ static int t_compose(int force)
     glDisable(GL_BLEND);
     glDisable(GL_SCISSOR_TEST);
     glFlush();
+#if TEST /* file FILM "x y w h": 48 successive displayed pictures */
+    {
+        static int nf = -1, r[4];
+        static u8 *o;
+        static struct {
+            double t, a;
+            int id;
+        } q[48];
+        if (nf < 0 && GetFileAttributesA("FILM") != ~0u) {
+            FILE *f = fopen("FILM", "r");
+            if (f && fscanf(f, "%d %d %d %d", r, r + 1, r + 2, r + 3) == 4) nf = 0;
+            if (f) fclose(f);
+            DeleteFileA("FILM");
+            if (!nf && !(o = malloc(r[2] * r[3] * 3 * 48))) nf = -1;
+        }
+        if (nf >= 0) {
+            glReadBuffer(GL_BACK);
+            glPixelStorei(GL_PACK_ALIGNMENT, 1);
+            glReadPixels(r[0], DH - r[1] - r[3], r[2], r[3], GL_RGB, GL_UNSIGNED_BYTE, o + r[2] * r[3] * 3 * nf);
+            q[nf].t = t;
+            q[nf].a = (t - t_t0) / t_T;
+            q[nf++].id = s->id * 10 + s->rot;
+            if (nf == 48) {
+                FILE *f = fopen("film.tmp", "wb");
+                fwrite(r, 4, 4, f);
+                fwrite(q, sizeof q, 1, f);
+                fwrite(o, r[2] * r[3] * 3, 48, f);
+                fclose(f);
+                MoveFileExA("film.tmp", "film.bin", 1);
+                free(o);
+                nf = -1;
+            }
+        }
+    }
+#endif
     if (t_photo) {
         int n = s->w * s->h * 3;
         u8 *o = malloc(n);
@@ -4367,8 +4547,10 @@ static DWORD WINAPI t_boucle(void *a)
     return 0;
 }
 /* end-of-frame wait of the game (0x415140), same duration: instead of spinning, Wine reads the mouse there (no message removed) */
+static double at_ms, at_som; /* time the game had left in its last frames, in ms (it may wait several times) */
 static void __cdecl attente(float ms)
 {
+    if (ms > 0) at_som += ms;
     LARGE_INTEGER q;
     QueryPerformanceFrequency(&q);
     double f = (double)q.QuadPart;
@@ -4417,6 +4599,33 @@ static void t_arrete(void)
     wglDeleteContext(t_rc);
     t_rc = 0;
 }
+/* map, water and 2D picture of the current frame, kept on the graphics card for the in-between views */
+static GLuint fd_t, fd_f;
+static int fd_w, fd_h, fd_ok;
+static void fond_copie(int rend)
+{
+    if (!rend) {
+        fd_ok = 0;
+        if (!fd_f) pglGenFramebuffers(1, &fd_f);
+        if (!fd_t) glGenTextures(1, &fd_t);
+        if (fd_w != vw || fd_h != vh) {
+            fd_w = vw;
+            fd_h = vh;
+            pglActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, fd_t);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, vw, vh, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0);
+            filtre(0);
+            pglBindFramebuffer(GL_FRAMEBUFFER, fd_f);
+            pglFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fd_t, 0);
+        }
+        fd_ok = 1;
+    }
+    pglBindFramebuffer(GL_READ_FRAMEBUFFER, rend ? fd_f : fbo);
+    pglBindFramebuffer(GL_DRAW_FRAMEBUFFER, rend ? fbo : fd_f);
+    pglBlitFramebuffer(0, 0, vw, vh, 0, 0, vw, vh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    pglBindFramebuffer(GL_FRAMEBUFFER, fbo);
+}
+static int mv_on = 1, mv_prevu;
 static void scene_(void)
 {
     if (!rt_on)
@@ -4439,6 +4648,10 @@ static void scene_(void)
     glClear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
     en_debut();
     V q[4] = {{-1, 1, 0, 0, 0}, {1, 1, 0, 1, 0}, {-1, -1, 0, 0, 1}, {1, -1, 0, 1, 1}};
+    if (rt_on == 2) {
+        fond_copie(1);
+        goto modeles;
+    }
     pglActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, tbg);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
@@ -4497,6 +4710,8 @@ static void scene_(void)
             glDrawArrays(GL_TRIANGLES, eaul[i].first, eaul[i].n);
         }
     }
+    if (!rt_on && mv_prevu) fond_copie(0);
+modeles:
     if (nvu) {
         int tot = 0;
         for (int i = 0; i < nvu; i++) {
@@ -4549,7 +4764,15 @@ static void scene_(void)
             float z = vu[d].s, p = pas3(z, 1);
             int f = d, cale = mapok && mzo != 1.f && fabsf(z - mzo) < .01f;
             while (f < nvu && (vu[f].ly >= 0 || fabsf(vu[f].s - z) < .001f)) f++;
-            cib_debut(p, cale ? phase(-(msx + mox) * mzo, p) : 0, cale ? phase(-(msy + moy) * mzo, p) : 0);
+            float gx = cale ? phase(-(msx + mox) * mzo, p) : 0, gy = cale ? phase(-(msy + moy) * mzo, p) : 0;
+            /* below MAX, the points are visible: each character has its own grid, which moves with it. On a common, still grid its points
+             * change at every step, and the eye sees a much finer picture than the setting */
+            int grilles = op_rendu < 4 && p > 1.01f;
+            if (grilles) {
+                cib_debut(p, -p, -p);
+                cib_grille(gx, gy);
+            } else
+                cib_debut(p, gx, gy);
             for (int i = d, q = o; i < f; i++) {
                 if (vu[i].on && vu[i].ly < 0) { /* room drawn separately */
                     static int tw, th;
@@ -4590,8 +4813,19 @@ static void scene_(void)
                     o += m->nv;
                     continue;
                 }
-                uni_(v, d, 0);
                 int cou = v->cw < W || v->ch < H;
+                if (grilles) {
+                    float ma = 4 * v->s, b[4] = {v->x - (int)m->ox * v->s - ma, v->y - (int)m->oy * v->s - ma,
+                                                 v->x + ((int)m->w - (int)m->ox) * v->s + ma, v->y + ((int)m->h - (int)m->oy) * v->s + ma};
+                    if (m->piece || v->on || cou) {
+                        b[0] = b[1] = 0;
+                        b[2] = W;
+                        b[3] = H;
+                        cib_place(b, gx, gy, tot);
+                    } else
+                        cib_place(b, phase(v->x, p), phase(v->y, p), tot);
+                }
+                uni_(v, d, 0);
                 if (cou) cadre(v);
                 if (v->on) {
                     onde4k(v, tot);
@@ -4639,13 +4873,15 @@ static Pos av_[250];
 static int nav;
 static float av_R[9], av_x, av_y, av_z;
 static u32 av_g;
+static int av_p; /* the previous frame was a room */
 static double av_t;
 static int av_id = -1;
 static void rt_garde(double t)
 {
     nav = navv = 0;
     av_id = ca_id;
-    av_g = pi_m && ca_ok ? ca_g : 0;
+    av_g = ca_ok ? ca_g : 0;
+    av_p = pi_m != 0;
     if (!av_g) return;
     memcpy(av_R, pi_R, sizeof av_R);
     av_x = ca_x;
@@ -4674,7 +4910,7 @@ static void rt_garde(double t)
 }
 static int rt_tourne(double t)
 {
-    if (!t_fil || !pi_m || !ca_ok || !av_g || av_id == ca_id || av_g != ca_g || t - av_t > .15 || ca_z != av_z) return 0;
+    if (!t_fil || !pi_m || !av_p || !ca_ok || !av_g || av_id == ca_id || av_g != ca_g || t - av_t > .15 || ca_z != av_z) return 0;
     float tr = 0, d = 0;
     for (int i = 0; i < 9; i++) {
         tr += pi_R[i] * av_R[i];
@@ -4683,7 +4919,61 @@ static int rt_tourne(double t)
     }
     return d > 1e-4f && tr > 1 + 2 * .8f; /* less than 37 degrees */
 }
-static void rt_vues(int ti, double t0)
+/* moving characters: same idea with the room or map still. The views are drawn for the new camera, the other thread slides them with the
+ * scene. Characters go in a straight line from their old place to the new one; in MAX rendering, a pose
+ * whose mesh kept its layout is blended as well (below, the points would change all the time) */
+static struct {
+    float dx, dy;
+    int a; /* position in av_ of the old mesh, -1: not blended */
+} mv_[250];
+static int mv_nb;
+static int mv_bouge(double t)
+{
+    mv_nb = 0;
+    if (TEST && GetFileAttributesA("MVOFF") != ~0u) return 0;
+    if (!mv_on || !t_fil || !ca_ok || !av_g || av_id == ca_id || av_g != ca_g || av_p != (pi_m != 0) || t - av_t > .15 || !(av_z > 0))
+        return 0;
+    static u8 pris[250];
+    memset(pris, 0, sizeof pris);
+    float r = ca_z / av_z;
+    if (r < .6f || r > 1.7f) return 0;
+    for (int i = 0; i < nvu; i++) {
+        Vu *v = &vu[i];
+        mv_[i].dx = mv_[i].dy = 0;
+        mv_[i].a = -1;
+        if (!v->cle || v->ly >= 0 || v->por || v->rep) continue;
+        for (int k = 0; k < nav; k++) {
+            if (pris[k] || av_[k].cle != v->cle) continue;
+            pris[k] = 1;
+            float X = (av_[k].x - av_x) * r - (v->x - ca_x), Y = (av_[k].y - av_y) * r - (v->y - ca_y), l = 60 * ca_z;
+            if (fabsf(X) > l || fabsf(Y) > l) break; /* moved elsewhere at once */
+            if (fabsf(X) > .02f || fabsf(Y) > .02f) {
+                mv_[i].dx = X;
+                mv_[i].dy = Y;
+                mv_nb++;
+            }
+            Mod *m = v->m;
+            Pos *p = &av_[k];
+            if (op_rendu < 4 || v->con || m->piece || !p->nv || p->nv != m->nv || p->nl != m->nl || p->sig != signe(m)) break;
+            V *o = avv + p->d, *c = m->v;
+            int pareil = 1, bon = 1;
+            for (int j = 0; j < m->nv; j++) {
+                if (o[j].u != c[j].u || o[j].v != c[j].v || fabsf(o[j].x - c[j].x) > 25 || fabsf(o[j].y - c[j].y) > 25) {
+                    bon = 0;
+                    break;
+                }
+                if (o[j].x != c[j].x || o[j].y != c[j].y || o[j].z != c[j].z) pareil = 0;
+            }
+            if (bon && !pareil) {
+                mv_[i].a = k;
+                mv_nb++;
+            }
+            break;
+        }
+    }
+    return mv_nb > 0;
+}
+static void rt_vues(int ti, double t0, int mode)
 {
     if (sb_w != vw || sb_h != vh) {
         sb_w = vw;
@@ -4703,12 +4993,18 @@ static void rt_vues(int ti, double t0)
     double T = t_T;
     int K = (int)(T / t_pas + .5);
     if (K > 10) K = 10;
-    double fin = t0 + T * .45;
+    static double couts[2] = {.0015, .0015}, passe;
+    double *co = &couts[mode - 1], cout = *co, deb = heure();
+    double budget = T * .4;
+    if (mode == 2) { /* only the time the game does not use */
+        budget = (at_ms * .001 + passe) * .65;
+        if (budget > T * .6) budget = T * .6;
+    }
+    double fin = mode == 2 ? deb + budget - cout : t0 + T * .45;
     Tr *s = &tr_[ti];
-    static double cout = .0015;
     static u32 vus[250];
     {
-        int k = (int)(T * .4 / cout) + 1;
+        int k = (int)(budget / cout) + 1;
         if (K > k) K = k;
     }
     for (;;) {
@@ -4741,7 +5037,31 @@ static void rt_vues(int ti, double t0)
             V *v;
         } ech[250];
         memset(vus, 0, sizeof vus);
-        for (int i = 0; i < n; i++) {
+        for (int i = 0; mode == 2 && i < n; i++) {
+            Vu *v = &vu[i];
+            v->x += mv_[i].dx * (1 - a);
+            v->y += mv_[i].dy * (1 - a);
+            Mod *m = v->m;
+            if (mv_[i].a < 0 || nmel + m->nv > 150000) continue;
+            int deja = 0;
+            for (int k = 0; k < nm; k++)
+                if (ech[k].m == m) deja = 1;
+            if (deja) continue;
+            V *d = mel + nmel, *o = avv + av_[mv_[i].a].d, *c = m->v;
+            float b = 1 - a;
+            for (int k = 0; k < m->nv; k++) {
+                d[k] = c[k];
+                d[k].x += (o[k].x - c[k].x) * b;
+                d[k].y += (o[k].y - c[k].y) * b;
+                d[k].z += (o[k].z - c[k].z) * b;
+            }
+            ech[nm].m = m;
+            ech[nm++].v = c;
+            m->v = d;
+            nmel += m->nv;
+            rt_mel++;
+        }
+        for (int i = 0; mode == 1 && i < n; i++) {
             Vu *v = &vu[i];
             if (v->ly >= 0 || v->por || v->rep) continue;
             float dx = ex, dy = ey;
@@ -4798,11 +5118,13 @@ static void rt_vues(int ti, double t0)
                     int bx = (int)floorf(vu[k].x - sv[k].x + .5f), by = (int)floorf(vu[k].y - sv[k].y + .5f);
                     vu[i].x = vu[k].x;
                     vu[i].y = vu[k].y;
-                    vu[i].bx += bx;
-                    vu[i].by += by;
+                    if (mode == 1) {
+                        vu[i].bx += bx;
+                        vu[i].by += by;
+                    }
                 }
             }
-        rt_on = 1;
+        rt_on = mode;
         scene_();
         rt_on = 0;
         for (int k = 0; k < nm; k++) ech[k].m->v = ech[k].v;
@@ -4822,7 +5144,18 @@ static void rt_vues(int ti, double t0)
         rt_nb++;
         rt_ms += d * 1000;
     }
+    *co = s->nk ? cout : cout * .9; /* a single slow view must not stop them for good */
+    if (mode == 2) passe = heure() - deb;
 }
+static void pa_oubli(void);
+static void rt_oubli(void)
+{
+    fd_t = fd_f = 0;
+    pa_oubli();
+    fd_w = sb_w = 0;
+    memset(sb_t, 0, sizeof sb_t);
+}
+#include "pause.h"
 static int frais_;
 static void presente(void)
 {
@@ -4875,6 +5208,14 @@ static void presente(void)
     QueryPerformanceCounter(&q0);
     mkfbo(0, 0);
     filtres();
+    double t_ici = heure();
+    int tourne = 0;
+    if (av_id != ca_id) {
+        at_ms += .3 * ((at_som < 40 ? at_som : 40) - at_ms);
+        at_som = 0;
+    }
+    if (ca_ok && uion == 1 && actif) tourne = rt_tourne(t_ici) ? 1 : mv_bouge(t_ici) ? 2 : 0;
+    mv_prevu = tourne == 2;
     scene_();
     {
         int i = t_libre();
@@ -4889,22 +5230,22 @@ static void presente(void)
         s->g = ca_g;
         s->id = ca_id;
         s->bd = ci && W > 640 ? ci_by * vh / H : 0;
-        s->ui = uion && actif;
+        int pa = pa_vu && pa_hd(); /* pause menu */
+        s->ui = (uion && actif) || pa;
         s->cam = ca_ok && s->ui && uion == 1;
         s->nk = 0;
-        double t_ici = heure();
-        int tourne = s->cam && rt_tourne(t_ici);
         s->rot = tourne;
         s->cur = s->ui && (ui_b[5][2] > ui_b[5][0] || ui_b[8][2] > ui_b[8][0]);
         s->bx = ui_B[5][0];
         s->by = ui_B[5][1];
-        s->lu = s->ui && uion == 1 && W > 640 ? lu_on : 0;
+        s->lu = s->ui && uion == 1 && W > 640 && !pa ? lu_on : 0;
         s->le = cu_s * vw / W;
         t_range(s->t[0]);
         if (s->ui) {
             glDisable(GL_STENCIL_TEST);
             t_vide();
-            calques(base_, 0);
+            if (uion && actif) calques(base_, 0);
+            if (pa) pa_dessine();
             t_range(s->t[1]);
             if (s->cur) {
                 t_vide();
@@ -4933,7 +5274,7 @@ static void presente(void)
         }
         t_publie(i);
         if (!t_fil) t_compose(1);
-        if (tourne && t_prec >= 0) rt_vues(i, t_t0);
+        if (tourne && t_prec >= 0) rt_vues(i, t_t0, tourne);
         if (av_id != ca_id) rt_garde(t_ici);
     }
     QueryPerformanceCounter(&q1);
@@ -4949,9 +5290,9 @@ static void presente(void)
         LONG na = InterlockedExchange(&t_nb, 0);
         if (tf)
             L("%.1f frames/s, display %.0f/s, render %.2f ms/frame, characters %.1f/frame, left to the game %.1f, models %d, textures %d, "
-              "interface %.2f ms, rotation views %d at %.2f ms\n",
+              "interface %.2f ms, in-between views %d at %.2f ms, idle %.1f ms\n",
               nf * 1000. / (t - tf), na * 1000. / (t - tf), tgpu / nf, (double)st_perso / nf, (double)st_jeu / nf, nmod, ntx,
-              ui_ms * 1000. / qf.QuadPart / nf, rt_nb, rt_nb ? rt_ms / rt_nb : 0.);
+              ui_ms * 1000. / qf.QuadPart / nf, rt_nb, rt_nb ? rt_ms / rt_nb : 0., at_ms);
         rt_nb = 0;
         rt_ms = 0;
         ui_ms = 0;
@@ -5261,7 +5602,12 @@ static BOOL WINAPI mGet(POINT *p)
 }
 static BOOL WINAPI mSet(int x, int y)
 {
-    if (hw && aw) {
+    if (hw && aw && pa_hd()) {
+        float x0, f;
+        pa_cadre(&x0, &f);
+        x = vx + (int)((x0 + (x + .5f) * f) * aw / W);
+        y = vy + (int)((y + .5f) * f * ah / H);
+    } else if (hw && aw) {
         x = vx + (x * aw + aw / 2) / W;
         y = vy + (y * ah + ah / 2) / H;
     }
@@ -5332,8 +5678,8 @@ u32 __cdecl c_zo2(u32 *a, u32 ecx) { return paves(tr_zo2, ecx, a + 1); }
     extern void h_zo##n(void);
 HZO(1)
 HZO(2)
-    /* ================= Graphics options page ================= */
-    static void zo_haut(int, int);
+/* ================= Graphics options page ================= */
+static void zo_haut(int, int);
 static void res_pose(void)
 {
     DWORD o;
@@ -5432,12 +5778,13 @@ static void op_lit(void)
     static const struct {
         const char *n;
         int *v, max;
-    } r[4] = {{"render_3d", &op_rendu, 4}, {"filter_textures", &op_ft, 3}, {"filter_3d", &op_f3, 3}, {"filter_2d", &op_f2, 3}};
+    } r[6] = {{"render_3d", &op_rendu, 4}, {"filter_textures", &op_ft, 3}, {"filter_3d", &op_f3, 3},
+              {"filter_2d", &op_f2, 3},    {"smooth_movement", &mv_on, 1}, {"hd_pause_menu", &pa_op, 1}};
     while (fgets(li, sizeof li, f)) {
         if (sscanf(li, " %31[^ =\t\r\n]%*[ =\t]%d", n, &v) != 2 || n[0] == ';' || n[0] == '#' || n[0] == '[') continue;
         for (int k = 0; k < NCO; k++)
             if (!strcmp(n, co_nom[k])) co_v[k] = v != 0;
-        for (int k = 0; k < 4; k++)
+        for (int k = 0; k < 6; k++)
             if (!strcmp(n, r[k].n) && v >= 0 && v <= r[k].max) *r[k].v = v;
         if (!strcmp(n, "resolution") && (e = strpbrk(li, "xX")))
             for (int i = 0; i < 7; i++)
@@ -5460,8 +5807,10 @@ static void op_ecrit(void)
     fprintf(
         f,
         "; 0 = original, 1 = x1.25, 2 = x1.5, 3 = x2, 4 = max\nrender_3d=%d\n; percent, 9900 = max\ninterface_scale=%d\ncursor_scale=%d\n; "
-        "0 = off, 1 = linear, 2 = sharp bilinear, 3 = FSR\nfilter_textures=%d\nfilter_3d=%d\nfilter_2d=%d\n",
-        op_rendu, (int)(ui_v[op_ui] * 100), (int)(ui_v[op_cu] * 100), op_ft, op_f3, op_f2);
+        "0 = off, 1 = linear, 2 = sharp bilinear, 3 = FSR\nfilter_textures=%d\nfilter_3d=%d\nfilter_2d=%d\n"
+        "; Characters and vehicles move at the screen's refresh rate: 1 = on, 0 = off\nsmooth_movement=%d\n"
+        "; Pause menu over the mission at the game resolution: 1 = on, 0 = off (640x480), applied at next start\nhd_pause_menu=%d\n",
+        op_rendu, (int)(ui_v[op_ui] * 100), (int)(ui_v[op_cu] * 100), op_ft, op_f3, op_f2, mv_on, pa_op);
     fprintf(f, "\n; Optional changes to the base game: 1 = on, 0 = off, applied at next start.\n; Multiplayer: all players should use the "
                "same values.\n");
     for (int k = 0; k < NCO; k++)
@@ -5862,6 +6211,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD r, void *x)
             L("scope: unexpected code, left as is\n");
     }
     ci_pose();
+    pa_pose();
     tr_sil = mktramp(0x9469f0, 7);
     jmp(0x9469f0, h_sil, 7);
     jmp(0x415140, attente, 7);

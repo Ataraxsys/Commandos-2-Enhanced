@@ -8,14 +8,15 @@ It does not work with *Commandos 2 - HD Remaster* (2020), which is a separate ga
 
 ![Savo Island, whole map in 4K](images/savo_4k.jpg)
 
-The GOG version of the 2001 game stops at 1280x1024. People got widescreen by hex-editing `comm2.exe`, but 1280x720 was as far as that went in practice, because 1920x1080 came with severe bugs and a tiny interface.
+The GOG version of the 2001 game stops at 1280x1024. People got widescreen by hex-editing `comm2.exe`, but 1920x1080 done that way came with severe bugs and a tiny interface. [Commandos2-ModernPatch](https://github.com/TweenzY-Y/Commandos2-ModernPatch) by TweenzY-Y is another mod for the 2001 game, and it also runs in Full HD.
 
 | | 2001 game (GOG) | With the mod |
 |---|---|---|
 | Highest resolution | 1280x1024 | 3840x2160 |
 | 16:9 | hex-edited exe, 1280x720 in practice | up to 3840x2160 |
 | Mouse, camera and zoom | 25 fps | screen refresh rate |
-| Game speed and animations | 25 fps | 25 fps |
+| Character movement | 25 fps | up to the screen refresh rate |
+| Game speed | 25 fps | 25 fps |
 
 Here is Savo Island in both, zoomed out as far as each one allows:
 
@@ -63,9 +64,13 @@ All filters are off by default. You can turn on linear, sharp bilinear or FSR 1 
 - The interface can be enlarged up to 4.5 times in 4K. The cursor has its own size setting.
 - Missions start with the original field of view, so soldiers stay easy to see. You can zoom out to the whole map from there.
 - The mouse, the camera and the wheel zoom move at your screen's refresh rate.
+- Characters move smoothly between the 25 game frames per second, as far as your computer has time to spare. Below the `max` 3D level their gestures stay at 25 fps, to keep the look of the original. Water, effects and vision cones stay at 25 fps too.
+- The pause menu keeps the game's resolution. The 2001 game switches to 640x480 for it.
 - Zooming out stops when the map fills the screen. A map smaller than your resolution is enlarged until it does. Interiors still have black around them, like in 2001.
 - The mission keeps running when you alt-tab.
 - The graphics options page follows the language of your game (English, French, German or Spanish, and English for any other).
+
+The smooth movement and the full-screen pause menu are ideas taken from [Commandos2-ModernPatch](https://github.com/TweenzY-Y/Commandos2-ModernPatch) by TweenzY-Y (see [Credits](#credits)).
 
 ### Fixes
 
@@ -115,6 +120,10 @@ The graphics settings are in the game under Options > Graphics options. They are
 | `render_3d` | `0` original, `1` x1.25, `2` x1.5, `3` x2, `4` max |
 | `interface_scale`, `cursor_scale` | percent, for example `300`; `9900` is the largest that fits |
 | `filter_textures`, `filter_3d`, `filter_2d` | `0` off, `1` linear, `2` sharp bilinear, `3` FSR 1 |
+| `smooth_movement` | `1` characters move at the screen refresh rate (default), `0` at 25 fps |
+| `hd_pause_menu` | `1` pause menu at the game's resolution (default), `0` in 640x480 |
+
+The last two are only in the file. Restart the game after changing them.
 
 I only have the French game, so the English, German and Spanish pages were checked by faking the language.
 
@@ -161,6 +170,7 @@ This puts the two DLLs in `build/`.
 |---|---|
 | `src/dinput.c` | loader that checks the exe, starts the mod and passes DirectInput calls to the system |
 | `src/comm2enhanced.c` | rendering, display, interface, zoom and options |
+| `src/pause.h` | pause menu at the game's resolution |
 | `src/page_options.h` | builds the options page from the menu pictures and fonts in your copy of the game |
 | `src/patches.h` | the optional changes |
 
@@ -184,8 +194,14 @@ python3 tools/grl.py pack extracted/DATA/MENUS/OPTIONS.GRL options OPTIONS_NEW.G
 
 `grl.py` and `fnc.py` need `numpy` and `Pillow`. The scripts never write to the original files. Please don't share what you extract, since it belongs to the owners of the game.
 
+## Credits
+
+[Commandos2-ModernPatch](https://github.com/TweenzY-Y/Commandos2-ModernPatch) by TweenzY-Y (MIT licence) had smooth rendering and a full-screen HD pause menu first. Both ideas come from it, and so do some of the `comm2.exe` addresses used for the pause menu. The code was written for this mod.
+
+The FSR 1 filter is adapted from AMD's code (MIT licence).
+
 ## Legal
 
 This is a fan project with no link to the owners of Commandos. You need your own copy of the game, because no game file is included. The screenshots show the game and belong to its owners.
 
-The code is under the [MIT licence](LICENSE). The FSR 1 filter is adapted from AMD's code, also under MIT.
+The code is under the [MIT licence](LICENSE).
