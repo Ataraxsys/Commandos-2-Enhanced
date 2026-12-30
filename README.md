@@ -7,6 +7,15 @@ Unofficial mod. The original art is kept, and every filter is off by default.</p
 
 ![Savo Island, whole map in 4K](images/savo_4k.jpg)
 
+## Comfortable to play in 4K
+
+A higher resolution alone would leave you with a tiny interface and tiny soldiers. The mod is also made to be comfortable on a 4K screen:
+
+- **Readable interface**: panels, portraits, tooltips and cursor are enlarged, up to x4.5 in 4K, with separate sizes for the interface and the cursor.
+- **Same field of view as the original game** when a mission starts, so soldiers are not tiny. Zoom out when you want the whole map.
+- **Fluid controls**: the mouse and camera follow your screen's refresh rate, and the wheel zooms smoothly.
+- **Ready on first start**: resolution and interface size are chosen from your screen.
+
 ## Same view, more detail
 
 Both pictures are zoomed out as far as the game allows.
