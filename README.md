@@ -13,6 +13,7 @@ A higher resolution alone would leave you with a tiny interface and tiny soldier
 
 - **Readable interface**: panels, portraits, tooltips and cursor are enlarged, up to x4.5 in 4K, with separate sizes for the interface and the cursor.
 - **Same field of view as the original game** when a mission starts, so soldiers are not tiny. Zoom out when you want the whole map.
+- **The camera stays inside the map**: zooming out stops when the map fills the screen. If a map is smaller than your resolution, it is enlarged automatically, so you never see past its edges. Interiors keep their black surroundings, as in the original game.
 - **Fluid controls**: the mouse and camera follow your screen's refresh rate, and the wheel zooms smoothly.
 - **Ready on first start**: resolution and interface size are chosen from your screen.
 
