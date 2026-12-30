@@ -16,6 +16,13 @@ A higher resolution alone would leave you with a tiny interface and tiny soldier
 - **Fluid controls**: the mouse and camera follow your screen's refresh rate, and the wheel zooms smoothly.
 - **Ready on first start**: resolution and interface size are chosen from your screen.
 
+| | Original game (GOG) | With the mod |
+|---|---|---|
+| Highest resolution | 1280x1024 | 3840x2160 |
+| Widescreen (16:9) | no | yes |
+| Mouse, camera and zoom | 25 frames per second | your screen's refresh rate |
+| Game speed and animations | 25 frames per second | 25 frames per second, unchanged |
+
 ## Same view, more detail
 
 Both pictures are zoomed out as far as the game allows.
