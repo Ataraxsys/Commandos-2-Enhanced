@@ -64,8 +64,9 @@ All filters are off by default. You can turn on linear, sharp bilinear or FSR 1 
 - The interface can be enlarged up to 4.5 times in 4K. The cursor has its own size setting.
 - Missions start with the original field of view, so soldiers stay easy to see. You can zoom out to the whole map from there.
 - The mouse, the camera and the wheel zoom move at your screen's refresh rate.
-- Characters move smoothly between the 25 game frames per second, as far as your computer has time to spare. Below the `max` 3D level their gestures stay at 25 fps, to keep the look of the original. Water, effects and vision cones stay at 25 fps too.
+- Characters move smoothly between the 25 game frames per second, as far as your computer has time to spare. Below the `max` 3D level their gestures stay at 25 fps, to keep the look of the original. Rain and the ring under the map cursor also move at the screen refresh rate. Water, other effects and vision cones stay at 25 fps.
 - The pause menu keeps the game's resolution. The 2001 game switches to 640x480 for it.
+- The save and load screens and the multiplayer waiting message are enlarged to suit the resolution.
 - Zooming out stops when the map fills the screen. A map smaller than your resolution is enlarged until it does. Interiors still have black around them, like in 2001.
 - The mission keeps running when you alt-tab.
 - The graphics options page follows the language of your game (English, French, German or Spanish, and English for any other).
@@ -75,6 +76,8 @@ The smooth movement and the full-screen pause menu are ideas taken from [Command
 ### Fixes
 
 With the view zoomed, an explosion at the edge of the screen could crash the game. That is fixed.
+
+On some Linux setups the game crashed at startup while Wine was listing the sound devices. The mod now works around it.
 
 Sound is output at 44 kHz, up from 22 kHz. The original sounds stay the same, but you can now use better music files.
 
@@ -107,6 +110,14 @@ Characters:
 Inside a submarine:
 
 ![Interior](images/interior.jpg)
+
+A whole interior in 4K, with `render_3d=4`:
+
+![Interior in 4K, max 3D level](images/interior_4k.jpg)
+
+The sniper scope:
+
+![Sniper scope](images/sniper_scope.jpg)
 
 ## Settings
 
@@ -171,6 +182,10 @@ This puts the two DLLs in `build/`.
 | `src/dinput.c` | loader that checks the exe, starts the mod and passes DirectInput calls to the system |
 | `src/comm2enhanced.c` | rendering, display, interface, zoom and options |
 | `src/pause.h` | pause menu at the game's resolution |
+| `src/progress.h` | save and load screens at the game's resolution |
+| `src/rain.h`, `src/ring.h` | rain and map cursor ring at the screen refresh rate |
+| `src/portrait.h` | fix for the portrait animation loop |
+| `src/audio.h` | workaround for the startup crash with Wine sound devices |
 | `src/page_options.h` | builds the options page from the menu pictures and fonts in your copy of the game |
 | `src/patches.h` | the optional changes |
 

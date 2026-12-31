@@ -64,14 +64,16 @@ typedef void(APIENTRY *PSUB)(void);
     X(PFNGLUNIFORM3FPROC, glUniform3f)                                                                                                     \
     X(PFNGLUNIFORMMATRIX3FVPROC, glUniformMatrix3fv)                                                                                       \
     X(PFNGLBLENDFUNCSEPARATEPROC, glBlendFuncSeparate)                                                                                     \
-    X(PFNGLFRAMEBUFFERTEXTURE2DPROC, glFramebufferTexture2D) X(PFNGLUNIFORM1FPROC, glUniform1f) X(PFNGLCREATESHADERPROC, glCreateShader)   \
-        X(PFNGLSHADERSOURCEPROC, glShaderSource) X(PFNGLCOMPILESHADERPROC, glCompileShader) X(                                             \
-            PFNGLGETSHADERINFOLOGPROC, glGetShaderInfoLog) X(PFNGLCREATEPROGRAMPROC, glCreateProgram)                                      \
-            X(PFNGLATTACHSHADERPROC, glAttachShader) X(PFNGLLINKPROGRAMPROC, glLinkProgram) X(PFNGLGETPROGRAMIVPROC, glGetProgramiv) X(    \
-                PFNGLUSEPROGRAMPROC, glUseProgram) X(PFNGLBINDATTRIBLOCATIONPROC, glBindAttribLocation)                                    \
-                X(PFNGLGETUNIFORMLOCATIONPROC, glGetUniformLocation) X(PFNGLUNIFORM1IPROC, glUniform1i) X(PFNGLUNIFORM4FPROC, glUniform4f) \
-                    X(PFNGLUNIFORM2FPROC, glUniform2f) X(PFNGLVERTEXATTRIBPOINTERPROC, glVertexAttribPointer)                              \
-                        X(PFNGLENABLEVERTEXATTRIBARRAYPROC, glEnableVertexAttribArray) X(PFNGLGENBUFFERSPROC, glGenBuffers)                \
+    X(PFNGLFRAMEBUFFERTEXTURE2DPROC, glFramebufferTexture2D)                                                                               \
+    X(PFNGLUNIFORM1FPROC, glUniform1f)                                                                                                     \
+    X(PFNGLCREATESHADERPROC, glCreateShader)                                                                                               \
+    X(PFNGLSHADERSOURCEPROC, glShaderSource) X(PFNGLCOMPILESHADERPROC, glCompileShader) X(PFNGLGETSHADERINFOLOGPROC, glGetShaderInfoLog)   \
+        X(PFNGLCREATEPROGRAMPROC, glCreateProgram) X(PFNGLATTACHSHADERPROC, glAttachShader) X(PFNGLLINKPROGRAMPROC, glLinkProgram)         \
+            X(PFNGLGETPROGRAMIVPROC, glGetProgramiv) X(PFNGLUSEPROGRAMPROC, glUseProgram)                                                  \
+                X(PFNGLBINDATTRIBLOCATIONPROC, glBindAttribLocation) X(PFNGLGETUNIFORMLOCATIONPROC, glGetUniformLocation) X(               \
+                    PFNGLUNIFORM1IPROC, glUniform1i) X(PFNGLUNIFORM4FPROC, glUniform4f) X(PFNGLUNIFORM2FPROC, glUniform2f)                 \
+                    X(PFNGLVERTEXATTRIBPOINTERPROC, glVertexAttribPointer) X(PFNGLENABLEVERTEXATTRIBARRAYPROC, glEnableVertexAttribArray)  \
+                        X(PFNGLDISABLEVERTEXATTRIBARRAYPROC, glDisableVertexAttribArray) X(PFNGLGENBUFFERSPROC, glGenBuffers)              \
                             X(PFNGLBINDBUFFERPROC, glBindBuffer) X(PFNGLMAPBUFFERRANGEPROC, glMapBufferRange)                              \
                                 X(PFNGLBUFFERSTORAGEPROC, glBufferStorage) X(PFNGLTEXBUFFERPROC, glTexBuffer)                              \
                                     X(PFNGLUNIFORM3IPROC, glUniform3i) X(PFNGLDELETEBUFFERSPROC, glDeleteBuffers)                          \
@@ -194,9 +196,10 @@ static struct {
 } eaul[8];
 static float eaux, eauy, eaus;
 static u32 eaum[6];
-static GLuint ponde, tonde, fonde;
+static GLuint ponde, tonde, fonde, pl_pr;
+static GLint pl_uS;
 static GLint uN, uCi, uCo, uBo;
-static GLint wS, wO, wB, wT, wG, uG, aP, cS, cD;
+static GLint wS, wO, wB, wT, wG, uG, aP, cS, cD, cV, cZ, cM, cO, cB;
 static float c_p, c_x, c_y;
 static int c_w, c_h;
 static GLuint c_f, c_f1;
@@ -305,6 +308,8 @@ typedef struct Mod {
     Lot *l;
     int nl, piece;
     float R[9], ox_, oy_, cz, kz, ray, dox, doy;
+    int cal;      /* sx, sy known */
+    float sx, sy; /* the mesh is already shifted by what rounding took away when it was captured */
     u32 pid;
 } Mod;
 static float pi_x, pi_y, pi_R[9];
@@ -676,6 +681,9 @@ typedef struct {
     u32 cle;
     int ex, rep;
     float xr, yr, P[3], mdx, mdy;
+    float sx, sy;
+    int me, fixe; /* margin of the mask; mask held by the scenery */
+    float gx, gy; /* shift from the position in the game's frame */
 } Vu;
 static Vu vu[250];
 static int rep_suit(Vu *v);
@@ -709,15 +717,17 @@ static int alloue(int w, int h, int *x, int *y)
     if (h > ah) ah = h;
     return 1;
 }
-static u32 __cdecl masque(u32 f, u32 self, int y, int n, u8 *b, u32 lv)
+static u32 __cdecl masque_(u32 f, u32 self, int y, int x, int n, u8 *b, u32 lv)
 {
     u32 r;
-    __asm__ volatile("pushl %5\n pushl %4\n pushl %3\n pushl $0\n pushl %2\n call *%6"
+    __asm__ volatile("pushl %6\n pushl %5\n pushl %4\n pushl %3\n pushl %2\n call *%7"
                      : "=a"(r), "+c"(self)
-                     : "m"(y), "m"(n), "m"(b), "m"(lv), "m"(f)
+                     : "m"(y), "m"(x), "m"(n), "m"(b), "m"(lv), "m"(f)
                      : "edx", "memory", "cc");
     return r;
 }
+static u32 masque(u32 f, u32 self, int y, int n, u8 *b, u32 lv) { return masque_(f, self, y, 0, n, b, lv); }
+#define MEM 8 /* margin of the masks, in map pixels: a character moves that much at most between two frames */
 /* map: visible part requested from the game at its original size, then filtered by the graphics card */
 #define MW 3860
 #define MH 2180
@@ -1612,6 +1622,8 @@ static u32 contour(u32 *a, u32 ecx)
                 v->ex = 1;
                 v->mdx = vu[k].mdx;
                 v->mdy = vu[k].mdy;
+                v->sx = vu[k].sx;
+                v->sy = vu[k].sy;
                 v->cle = vu[k].cle;
                 memcpy(v->P, vu[k].P, 12);
             }
@@ -1667,7 +1679,9 @@ static u32 contour(u32 *a, u32 ecx)
                     }
                 }
             }
+            v->fixe = v->mw > 0;
             u8 *cp_ = bon ? coupe(src, m) : 0;
+            if (cp_) v->fixe = 0;
             if (cp_) {
                 int mw = q[1], mh = q[2];
                 if (!v->mw && mw <= 1024 && mh <= 1024 && alloue(mw, mh, &v->mx, &v->my)) {
@@ -1718,8 +1732,8 @@ static void exact_(Vu *v, u32 e)
  * deduced from the rounded positions themselves */
 static struct {
     u32 g;
-    int mort;
-    float b[4][4]; /* for each side: smallest and largest difference in x, in y */
+    int mort, sur, faute; /* sides excluded; good positions since the side is known; bad ones in a row */
+    float b[4][4];        /* for each side: smallest and largest difference in x, in y */
 } pv_[8];
 static void dehors(Vu *v, u32 e)
 {
@@ -1735,7 +1749,7 @@ static void dehors(Vu *v, u32 e)
         pv_[k].mort = 15;
     }
     if (pv_[k].mort == 15) { /* new map, or origin moved */
-        pv_[k].mort = 0;
+        pv_[k].mort = pv_[k].sur = pv_[k].faute = 0;
         for (int i = 0; i < 4; i++) {
             pv_[k].b[i][0] = pv_[k].b[i][2] = 1e9f;
             pv_[k].b[i][1] = pv_[k].b[i][3] = -1e9f;
@@ -1751,6 +1765,7 @@ static void dehors(Vu *v, u32 e)
         float *b = pv_[k].b[i], dx = X - P[i][0], dy = Y - P[i][1], x0 = min(b[0], dx), x1 = max(b[1], dx), y0 = min(b[2], dy),
               y1 = max(b[3], dy);
         if (x1 - x0 > 1.05f || y1 - y0 > 1.05f) {
+            if (pv_[k].sur > 50 && ++pv_[k].faute < 200) return; /* one odd object does not call the side into question */
             pv_[k].mort |= 1 << i;
             if (TEST) L("outdoor view %x: side %d excluded by %g %g\n", ca_g, i, x1 - x0, y1 - y0);
             continue;
@@ -1763,6 +1778,8 @@ static void dehors(Vu *v, u32 e)
         n++;
     }
     if (n != 1) return;
+    pv_[k].sur++;
+    pv_[k].faute = 0;
     float *b = pv_[k].b[bon];
     X = P[bon][0] + (b[0] + b[1]) / 2 - X;
     Y = P[bon][1] + (b[2] + b[3]) / 2 - Y;
@@ -1783,9 +1800,18 @@ static struct {
     Mod m;
 } rep_[NREP];
 static int nrep, rep_id = -1;
+static int so_x, so_y; /* mouse of the frame, in game pixels */
+static int anneau(u32 *a, u32 ecx);
 static int repere(u32 *a, u32 ecx)
 {
+    if (TEST && ui_cur < 0 && ok((void *)a[4], 40) && GetFileAttributesA("SPR") != ~0u) {
+        u32 *q = (u32 *)a[4];
+        if (((u32 *)a[4])[1] < 50) L("vt3 %x\n", a[9] ? ((u32 *)*(u32 *)a[9])[3] : 0);
+        L("spr %x %ux%u o %u %u pos %.2f %.2f z %.3f mouse %d %d mode %x mask %x cls %x n %d\n", a[4], q[1], q[2], q[4], q[5],
+          ((float *)a)[1], ((float *)a)[2], ((float *)a)[3], so_x, so_y, a[7], a[9], q[0], nvu);
+    }
     if (!ca_ok || ui_cur >= 0 || nvu >= 249 || !ok((void *)a[4], 40)) return 0;
+    if (anneau(a, ecx)) return 1;
     /* outdoors: only the ring of the selected character, the other pictures are part of the scenery */
     if (!pi_m && (*(u32 *)a[4] != 0xae6b2c || ((u32 *)a[4])[1] != 36 || ((u32 *)a[4])[2] != 26)) return 0;
     if (rep_id != ca_id) {
@@ -1998,7 +2024,8 @@ static u32 __cdecl colle(u32 *a, u32 ecx)
             v->av = avt + navt;
             v->mw = 0;
             int demi = 0;
-            v->demi = 0;
+            v->demi = v->me = v->fixe = 0;
+            v->gx = v->gy = 0;
             int bon = alloue(w, h, &v->ox_, &v->oy_);
             u32 *mk = (u32 *)a[9];
             if (bon && mk) {
@@ -2008,17 +2035,20 @@ static u32 __cdecl colle(u32 *a, u32 ecx)
                 if ((u8)r) {
                     int conn = 0;
                     if (((u32 *)vt)[3] == 0x951970 || ((u32 *)vt)[3] == 0x982d20) conn = ((u32 *)vt)[3];
-                    if (!conn || m->w > 1024 || m->h > 1024 || !alloue(m->w, m->h, &v->mx, &v->my))
+                    if (!m->piece && !por) v->me = MEM;
+                    int e = v->me, mw = m->w + 2 * e, mh = m->h + 2 * e;
+                    if (!conn || m->w > 1024 || m->h > 1024 || !alloue(mw, mh, &v->mx, &v->my))
                         bon = 0;
                     else {
                         static u8 l[8192];
-                        v->mw = m->w;
-                        v->mh = m->h;
-                        for (u32 j = 0; j < m->h; j++) {
-                            memset(l, 0, m->w);
-                            masque(conn, (u32)mk, j, m->w, l, a[10]);
+                        v->mw = mw;
+                        v->mh = mh;
+                        v->fixe = 1;
+                        for (int j = 0; j < mh; j++) {
+                            memset(l, 0, mw);
+                            masque_(conn, (u32)mk, j - e, -e, mw, l, a[10]);
                             u8 *o = occ + (v->my + j) * AT + v->mx;
-                            for (u32 i = 0; i < m->w; i++) {
+                            for (int i = 0; i < mw; i++) {
                                 o[i] = l[i] == 2 ? 255 : l[i] == 1 ? 128 : 0;
                                 demi |= l[i] == 1;
                             }
@@ -2033,6 +2063,7 @@ static u32 __cdecl colle(u32 *a, u32 ecx)
                 return 1;
             }
             if (bon && et > 0) {
+                v->fixe = 0;
                 if (!v->mw) {
                     if (alloue(m->w, m->h, &v->mx, &v->my)) {
                         v->mw = m->w;
@@ -2042,7 +2073,7 @@ static u32 __cdecl colle(u32 *a, u32 ecx)
                 }
                 if (v->mw)
                     for (u32 j = 0; j < m->h; j++) {
-                        u8 *o = occ + (v->my + j) * AT + v->mx;
+                        u8 *o = occ + (v->my + j + v->me) * AT + v->mx + v->me;
                         for (u32 i = 0; i < m->w; i++)
                             if (im_[j * m->w + i] && o[i] != 255) {
                                 o[i] = 128;
@@ -2052,6 +2083,7 @@ static u32 __cdecl colle(u32 *a, u32 ecx)
             }
             u8 *cp_ = bon && !m->piece && !por ? coupe(s, m) : 0;
             if (cp_) {
+                v->fixe = 0;
                 if (!v->mw && alloue(m->w, m->h, &v->mx, &v->my)) {
                     v->mw = m->w;
                     v->mh = m->h;
@@ -2059,7 +2091,7 @@ static u32 __cdecl colle(u32 *a, u32 ecx)
                 }
                 if (v->mw)
                     for (u32 j = 0; j < m->h; j++) {
-                        u8 *o = occ + (v->my + j) * AT + v->mx;
+                        u8 *o = occ + (v->my + j + v->me) * AT + v->mx + v->me;
                         for (u32 i = 0; i < m->w; i++)
                             if (cp_[j * m->w + i]) o[i] = 255;
                     }
@@ -2071,7 +2103,37 @@ static u32 __cdecl colle(u32 *a, u32 ecx)
                 v->mdx = v->mdy = 0;
                 v->xr = x;
                 v->yr = y;
+                v->sx = v->sy = 0;
                 if (v->cle && ui_cur < 0 && !por) pi_m ? exact_(v, v->cle) : dehors(v, v->cle);
+                if (v->ex && !(TEST && GetFileAttributesA("DOUBLE") != ~0u)) {
+                    if (!m->cal) {
+                        m->cal = 1;
+                        m->sx = v->mdx;
+                        m->sy = v->mdy;
+                    }
+                    v->sx = m->sx;
+                    v->sy = m->sy;
+                }
+#if TEST
+                if (v->cle && ui_cur < 0 && !por && GetFileAttributesA("TRACE") != ~0u) {
+                    float mx_ = 0, my_ = 0, hy = 1e9f, *q_ = (float *)(v->cle + ((*(u32 *)v->cle >> 5) & 1 ? 8 : 0x14));
+                    for (int j = 0; j < m->nv; j++) mx_ += m->v[j].x, my_ += m->v[j].y, hy = min(hy, m->v[j].y);
+                    L("tr %d %x piece %d ex %d raw %.3f %.3f mod %.3f %.3f monde %.3f %.3f %.3f mil %.3f %.3f tete %.3f nv %d ox %d %d\n",
+                      ca_id, v->cle, pi_m != 0, v->ex, (x - ca_x) / sc, (y - ca_y) / sc, v->mdx, v->mdy, q_[0], q_[1], q_[2],
+                      mx_ / (m->nv + 1e-9f), my_ / (m->nv + 1e-9f), hy, m->nv, (int)m->ox, (int)m->oy);
+                    L("fin %d %x %.4f %.4f %.4f %.4f\n", ca_id, v->cle, (v->x - ca_x) / sc + mx_ / (m->nv + 1e-9f),
+                      (v->y - ca_y) / sc + my_ / (m->nv + 1e-9f), (v->x - ca_x) / sc - v->sx + mx_ / (m->nv + 1e-9f),
+                      (v->y - ca_y) / sc - v->sy + my_ / (m->nv + 1e-9f));
+                    if (pi_m && lg) {
+                        fprintf(lg, "som %d %x %d R", ca_id, v->cle, m->nv);
+                        for (int j = 0; j < 6; j++) fprintf(lg, " %.5f", pi_R[j]);
+                        fprintf(lg, " V");
+                        for (int j = 0; j < 16; j++)
+                            fprintf(lg, " %.3f %.3f", m->v[j * m->nv / 16].x - (int)m->ox, m->v[j * m->nv / 16].y - (int)m->oy);
+                        fprintf(lg, "\n");
+                    }
+                }
+#endif
                 if (m->piece && !ca_ok && !pi_m && ui_cur < 0 && fe[1] == 0 && fe[2] == 0 && fe[3] == W && fe[4] == H) {
                     pi_m = m;
                     memcpy(pi_R, m->R, sizeof pi_R);
@@ -2223,9 +2285,28 @@ u32 __cdecl c_piece2(u32 *a, u32 ecx)
     return 1;
 }
 extern void h_piece(void), h_pol(void);
+#if TEST
+static u32 tr_essai;
+static u32 __attribute__((thiscall)) h_essai(u32 m, u32 *it, u32 *av, float e)
+{
+    int p = it[3], c = it[2], ap = av ? (int)av[3] : -9;
+    u32 r = ((u32 __attribute__((thiscall)) (*)(u32, u32 *, u32 *, float))tr_essai)(m, it, av, e);
+    if (GetFileAttributesA("VISAGE") != ~0u)
+        L("vis %x from %x e %g type %d expr %d pos %d>%d trans %d>%d avant %d/%d spr %x m9 %d\n", (u32)it, (u32)__builtin_return_address(0),
+          e, it[0], it[1], p, it[3], c, it[2], av ? (int)av[0] : -9, ap, r, *(u8 *)(m + 9));
+    return r;
+}
+#endif
 /* end of a face drawing: 0x91B5B0(sprite,4,0) fills the sprite -> store the model with it */
 u32 __cdecl c_fin(u32 *a, u32 ecx)
 {
+    if (TEST && (a[0] == 0x6c3793 || a[0] == 0x6cf6d5) && GetFileAttributesA("VISAGE") != ~0u) {
+        u32 o = a[-6], an = *(u32 *)(o + (a[0] == 0x6c3793 ? 0xc : 0x1c)), d = *(u32 *)(an + 8);
+        L("visage %s %x: pos %g fl %x prev %g N %d af %x next %x %x blend %x %d/%d ; set %d nom %.12s\n", a[0] == 0x6c3793 ? "BAS" : "haut",
+          o, *(float *)(an + 0xc), *(u32 *)(an + 0x10), *(float *)(an + 0x50), *(int *)(d + 0x28), *(u32 *)(d + 0x2c), *(u32 *)(d + 0x20),
+          *(u32 *)(d + 0x24), *(u32 *)(an + 0x34), *(int *)(an + 0x3c), *(int *)(an + 0x38),
+          (int)((d - *(u32 *)(*(u32 *)(an + 4) + 4)) / 60), (char *)d);
+    }
     if (prof || !seul || GetCurrentThreadId() != tid || (a[0] != 0x6c3793 && a[0] != 0x6cf6d5)) return 0;
     appel(tr_fin, ecx, a + 1, 3);
     seul = 0;
@@ -2307,7 +2388,7 @@ static u32 ui_t;
 static Zone ui_z[80];
 static int ui_nz;
 static float so_gx, so_gy;
-static int so_x, so_y, so_ui, so_pris;
+static int so_ui, so_pris;
 static int ui_act(void) { return W > 640; }
 static float ui_fac(int o)
 {
@@ -2779,6 +2860,70 @@ u32 __cdecl c_carnet(u32 *a, u32 ecx)
 __asm__(".globl _h_carnet\n_h_carnet:\n pushal\n leal 32(%esp),%eax\n pushl %ecx\n pushl %eax\n call _c_carnet\n addl $8,%esp\n testl "
         "%eax,%eax\n popal\n jnz 1f\n jmp *_tr_carnet\n1: ret $4\n");
 extern void h_carnet(void);
+/* multiplayer messages (waiting for the other players, pause, quick save) and chat, drawn after the interface: 0x474710(output); each
+ * centred message is a frame and its text, 0x474A50(output,key), frame at +0x7c */
+u32 tr_msg, tr_mess;
+static u32 mktramp(u32 a, int n);
+static void jmp(u32 a, void *to, int n);
+u32 __cdecl c_mess(u32 *a, u32 ecx)
+{
+    if (!uion || W <= 640 || ui_cur >= 0 || !actif || GetCurrentThreadId() != tid || !ui_act() || !ok((void *)ecx, 0x80) || !plein(a[1]))
+        return 0;
+    u32 *im = *(u32 **)(ecx + 0x7c);
+    int w = 400, h = 100;
+    if (im && ok(im, 40)) w = im[1], h = im[2];
+    int q[4] = {W / 2 - w / 2 - MARGE, H / 2 - h / 2 - MARGE, W / 2 + w / 2 + MARGE, H / 2 + h / 2 + MARGE};
+    if (w <= 0 || h <= 0 || !ui_borne(q) || !ui_scene() || !ui_pose(4, q)) return 0;
+    ui_cur = 4;
+    appel(tr_mess, ecx, a + 1, 2);
+    ui_cur = -1;
+    ui_recolte(4, q);
+    return 1;
+}
+u32 __cdecl c_msg(u32 *a, u32 ecx)
+{
+    u8 *o = (u8 *)ecx;
+    if (TEST && ok(o, 0x82c)) {
+        static int k;
+        int w = GetFileAttributesA("ATTENTE") != ~0u;
+        if (w || k) o[0x56] = w;
+        k = w;
+    }
+    if (!uion || W <= 640 || !actif || GetCurrentThreadId() != tid || !ui_act() || !ok(o, 0x82c) || !plein(a[1])) return 0;
+    if (!o[0x59] && !o[0x5a] && !o[0x810]) return 0;
+    static const int fc[3] = {0x59, 0x5a, 0x810}, fm[5] = {0x54, 0x55, 0x56, 0x58, 0x68};
+    u8 c[3], m[5];
+    for (int i = 0; i < 3; i++) c[i] = o[fc[i]], o[fc[i]] = 0;
+    appel(tr_msg, ecx, a + 1, 1);
+    for (int i = 0; i < 3; i++) o[fc[i]] = c[i];
+    for (int i = 0; i < 5; i++) m[i] = o[fm[i]], o[fm[i]] = 0;
+    int q[4] = {0, 200, 760, 520}, k = ui_borne(q) && ui_scene() && ui_pose(0, q); /* chat, placed for 640x480 */
+    if (k) ui_cur = 0;
+    appel(tr_msg, ecx, a + 1, 1);
+    if (k) {
+        ui_cur = -1;
+        ui_recolte(0, q);
+    }
+    for (int i = 0; i < 5; i++) o[fm[i]] = m[i];
+    return 1;
+}
+__asm__(".globl _h_mess\n_h_mess:\n pushal\n leal 32(%esp),%eax\n pushl %ecx\n pushl %eax\n call _c_mess\n addl $8,%esp\n testl "
+        "%eax,%eax\n popal\n jnz 1f\n jmp *_tr_mess\n1: ret $8\n"
+        ".globl _h_msg\n_h_msg:\n pushal\n leal 32(%esp),%eax\n pushl %ecx\n pushl %eax\n call _c_msg\n addl $8,%esp\n testl "
+        "%eax,%eax\n popal\n jnz 1f\n jmp *_tr_msg\n1: ret $4\n");
+extern void h_mess(void), h_msg(void);
+static void msg_pose(void)
+{
+    static const u8 v[6] = {0x83, 0xec, 0x10, 0x53, 0x56, 0x8b}, w[6] = {0x83, 0xec, 0x14, 0x53, 0x8b, 0xd9};
+    if (memcmp((void *)0x474710, v, 6) || memcmp((void *)0x474a50, w, 6)) {
+        L("messages: unexpected code, left as is\n");
+        return;
+    }
+    tr_msg = mktramp(0x474710, 5);
+    jmp(0x474710, h_msg, 5);
+    tr_mess = mktramp(0x474a50, 6);
+    jmp(0x474a50, h_mess, 6);
+}
 /* item held in the inventory: drawn after the interface, next to the cursor, so with the tooltips: it follows the mouse */
 int c_objet(u32 *a, u32 ecx)
 {
@@ -3604,10 +3749,25 @@ static int glinit(void)
     tui = 0;
     ttet = 0; /* 3D placed on the picture: S = game size, target size; D = origin and step in game pixels */
     ptet = mkprog(
-        VB, "#version 130\nin vec2 uv;uniform sampler2D tx;uniform vec4 S;uniform vec3 D;out vec4 c;\n" TXB LIB
-            "void main(){vec2 p=(uv*S.xy-D.xy)/D.z;p.y=S.w-p.y;c=F(tx,p,ivec2(S.zw),dFdx(p),dFdy(p));if(c.a+c.r+c.g+c.b<.004)discard;}");
+        VB, "#version 130\nin vec2 uv;uniform sampler2D tx;uniform sampler2D oc;uniform vec4 S;uniform vec3 D;uniform vec4 V;uniform vec4 "
+            "Z;uniform vec4 M;uniform vec4 O;uniform vec4 B;out vec4 c;\n" TXB LIB "void main(){vec2 e=uv*S.xy;if(M.z>0.){vec2 "
+            "s=(e-V.xy)/V.z+Z.zw;if(texelFetch(oc,ivec2(clamp(floor(s),vec2(0),M.zw-1.)+M.xy),0).r>.75)discard;}if(O.z>0.&&texelFetch(oc,"
+            "ivec2(clamp(floor(e)-B.xy,vec2(0),O.zw-1.)+O.xy),0).r>.5)discard;vec2 "
+            "p=(uv*S.xy-D.xy)/D.z;p.y=S.w-p.y;c=F(tx,p,ivec2(S.zw),dFdx(p),dFdy(p));if(c.a+c.r+c.g+c.b<.004)discard;}");
     cS = pglGetUniformLocation(ptet, "S");
     cD = pglGetUniformLocation(ptet, "D");
+    cV = pglGetUniformLocation(ptet, "V");
+    cZ = pglGetUniformLocation(ptet, "Z");
+    cM = pglGetUniformLocation(ptet, "M");
+    cO = pglGetUniformLocation(ptet, "O");
+    cB = pglGetUniformLocation(ptet, "B");
+    pglUseProgram(ptet);
+    pglUniform1i(pglGetUniformLocation(ptet, "tx"), 0);
+    pglUniform1i(pglGetUniformLocation(ptet, "oc"), 1);
+    pl_pr = mkprog("#version 130\nin vec4 p;in vec4 t;uniform vec4 S;out vec4 k;void main(){vec2 "
+                   "e=floor(mix(p.xy,p.zw,S.z)+.5)+.5;k=t;gl_Position=vec4(e.x/S.x*2.-1.,1.-e.y/S.y*2.,0.,1.);}",
+                   "#version 130\nin vec4 k;out vec4 c;void main(){c=k;}");
+    pl_uS = pglGetUniformLocation(pl_pr, "S");
     ponde = mkprog(VB, FO);
     wS = pglGetUniformLocation(ponde, "S");
     wO = pglGetUniformLocation(ponde, "O");
@@ -3649,6 +3809,8 @@ static int glinit(void)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     }
     glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, AT, AH, 0, GL_RED, GL_UNSIGNED_BYTE, 0);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, AT - 1, AH - 1, 1, 1, GL_RED, GL_UNSIGNED_BYTE, "");
     t_lance();
     return 1;
 }
@@ -3807,8 +3969,9 @@ static void contour4k(Vu *v, int o)
             glStencilFunc(GL_EQUAL, 0, 6);
             glStencilOp(GL_KEEP, GL_KEEP, GL_INVERT);
         }
-        pglUniform4f(uT, v->x + dx * v->s, v->y + dy * v->s, v->s, 2.f);
-        pglUniform4f(uS, W, H, v->so + dx, v->sy_ + dy);
+        pglUniform4f(uT, v->x + (dx - v->sx) * v->s, v->y + (dy - v->sy) * v->s, v->s, 2.f);
+        pglUniform4f(uS, W, H, v->so + v->mdx - v->sx + dx + (v->fixe ? v->gx / v->s : 0),
+                     v->sy_ + v->mdy - v->sy + dy + (v->fixe ? v->gy / v->s : 0));
         for (int j = 0; j < m->nl; j++) {
             Lot *l = &m->l[j];
             if (!l->n || !l->tex) continue;
@@ -3845,6 +4008,7 @@ static void onde4k(Vu *v, int base)
 
 static void lots(Mod *m, int o, int demi);
 static void uni_(Vu *v, int i, int libre);
+static void uni_m(Vu *v, GLint l);
 /* 3D rendering: points per map pixel (ORIGINAL 1, X1.25, X1.5, X2); MAX: one point per game pixel. Returns the side of a point, in game
  * pixels. Models are drawn in a target of that fineness (transparent, premultiplied colours), then placed on the picture */
 static float pas3(float z, float jeu)
@@ -3863,6 +4027,7 @@ static float phase(float v, float p)
 /* models of the target that have their own grid: box and grid origin, in game pixels. None: the whole target is one grid */
 static struct {
     float b[4], x, y;
+    Vu *v; /* what hides this model is applied when it is placed */
 } c_l[250];
 static int c_nl;
 static void cib_vide(void)
@@ -3911,7 +4076,26 @@ static void cib_fin(int base, int X, int Y, int LX, int LY)
     static int tw, th;
     pglBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
     pglBindFramebuffer(GL_DRAW_FRAMEBUFFER, fb1);
-    pglBlitFramebuffer(0, 0, c_w, c_h, 0, 0, c_w, c_h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    int ux = 0, uy = 0, uw = c_w, uh = c_h;
+    if (c_nl) { /* only the used part */
+        float u[4] = {1e9f, 1e9f, -1e9f, -1e9f};
+        for (int i = 0; i < c_nl; i++) {
+            u[0] = min(u[0], c_l[i].b[0]);
+            u[1] = min(u[1], c_l[i].b[1]);
+            u[2] = max(u[2], c_l[i].b[2]);
+            u[3] = max(u[3], c_l[i].b[3]);
+        }
+        int x1 = (int)(u[2] / c_p) + 6, y1 = c_h - (int)(u[1] / c_p) + 4;
+        ux = (int)(u[0] / c_p) - 4;
+        uy = c_h - (int)(u[3] / c_p) - 6;
+        if (ux < 0) ux = 0;
+        if (uy < 0) uy = 0;
+        if (x1 > c_w) x1 = c_w;
+        if (y1 > c_h) y1 = c_h;
+        uw = x1 > ux ? x1 - ux : 0;
+        uh = y1 > uy ? y1 - uy : 0;
+    }
+    pglBlitFramebuffer(ux, uy, ux + uw, uy + uh, ux, uy, ux + uw, uy + uh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     pglBindFramebuffer(GL_FRAMEBUFFER, fb1);
     if (!ttet) {
         glGenTextures(1, &ttet);
@@ -3924,7 +4108,7 @@ static void cib_fin(int base, int X, int Y, int LX, int LY)
         filtre(0);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, tw, th, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0);
     }
-    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, c_w, c_h);
+    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, ux, uy, ux, uy, uw, uh);
     fbo = c_f;
     fb1 = c_f1;
     pglBindFramebuffer(GL_FRAMEBUFFER, fbo);
@@ -3935,6 +4119,8 @@ static void cib_fin(int base, int X, int Y, int LX, int LY)
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     pglUseProgram(ptet);
     pglUniform4f(cS, W, H, c_w, c_h);
+    pglUniform4f(cM, 0, 0, 0, 0);
+    pglUniform4f(cO, 0, 0, 0, 0);
     if (!c_nl) {
         pglUniform3f(cD, c_x, c_y, c_p);
         glDrawArrays(GL_TRIANGLE_STRIP, base, 4);
@@ -3948,6 +4134,17 @@ static void cib_fin(int base, int X, int Y, int LX, int LY)
         if (y1 > vh) y1 = vh;
         if (x1 <= x0 || y1 <= y0) continue;
         pglUniform3f(cD, c_l[i].x, c_l[i].y, c_p);
+        Vu *v = c_l[i].v;
+        if (v) {
+            uni_m(v, cZ);
+            pglUniform4f(cV, v->x - v->sx * v->s, v->y - v->sy * v->s, v->s, 0);
+            pglUniform4f(cM, v->mx, v->my, v->mw, v->mh);
+            pglUniform4f(cO, v->ox_, v->oy_, v->bw, v->bh);
+            pglUniform4f(cB, v->bx, v->by, 0, 0);
+        } else {
+            pglUniform4f(cM, 0, 0, 0, 0);
+            pglUniform4f(cO, 0, 0, 0, 0);
+        }
         glEnable(GL_SCISSOR_TEST);
         glScissor(x0, vh - y1, x1 - x0, y1 - y0);
         glDrawArrays(GL_TRIANGLE_STRIP, base, 4);
@@ -3967,7 +4164,7 @@ static void cib_grille(float x, float y)
     pglUniform4f(uG, x, y, c_w * c_p, c_h * c_p);
 }
 /* next model, box b, grid x,y. Models far enough from each other share the target; on overlap, what is there is placed first */
-static void cib_place(float *b, float x, float y, int base)
+static void cib_place(float *b, float x, float y, int base, Vu *v)
 {
     float e = 4 * c_p, u[4] = {b[0], b[1], b[2], b[3]};
     int la = -1, refait = 0;
@@ -3975,7 +4172,7 @@ static void cib_place(float *b, float x, float y, int base)
         for (int i = 0; i < c_nl; i++) {
             float *a = c_l[i].b;
             if (i == la || u[0] >= a[2] + e || u[2] + e <= a[0] || u[1] >= a[3] + e || u[3] + e <= a[1]) continue;
-            if (la >= 0 || fabsf(c_l[i].x - x) > 1e-3f || fabsf(c_l[i].y - y) > 1e-3f) {
+            if (la >= 0 || v || c_l[i].v || fabsf(c_l[i].x - x) > 1e-3f || fabsf(c_l[i].y - y) > 1e-3f) {
                 refait = 1;
                 break;
             }
@@ -3995,6 +4192,7 @@ static void cib_place(float *b, float x, float y, int base)
     memcpy(c_l[la].b, u, sizeof u);
     c_l[la].x = x;
     c_l[la].y = y;
+    c_l[la].v = v;
     cib_grille(x, y);
 }
 static void contour4k(Vu *v, int o);
@@ -4091,12 +4289,23 @@ static void calques(int base, int cur)
     }
     glViewport(0, 0, vw, vh);
 }
+/* point of the mask for the origin of the model: masks stay at the game's rounded position; the scenery does not follow the character */
+static void uni_m(Vu *v, GLint l)
+{
+    float x = v->mdx - v->sx + v->me, y = v->mdy - v->sy + v->me;
+    if (v->con)
+        x += v->so, y += v->sy_;
+    else
+        x += (int)v->m->ox, y += (int)v->m->oy;
+    if (v->fixe) x += v->gx / v->s, y += v->gy / v->s;
+    pglUniform4f(l, W, H, x, y);
+}
+/* libre: 1 nothing hides the model, 2 what hides it is applied when it is placed on the picture */
 static void uni_(Vu *v, int i, int libre)
 {
-    Mod *m = v->m;
-    pglUniform4f(uT, v->x, v->y, v->s, (float)i + 2.f);
-    pglUniform4f(uS, W, H, (int)m->ox + v->mdx, (int)m->oy + v->mdy); /* masks stay at the game's rounded position */
-    pglUniform4f(uM, v->mx, v->my, v->mw, v->mh);
+    pglUniform4f(uT, v->x - v->sx * v->s, v->y - v->sy * v->s, v->s, (float)i + 2.f);
+    uni_m(v, uS);
+    pglUniform4f(uM, v->mx, v->my, libre == 2 ? 0 : v->mw, v->mh);
     if (libre)
         pglUniform4f(uO, AT - 1, AH - 1, 1, 1);
     else
@@ -4140,6 +4349,11 @@ typedef struct {
     u32 g;
     int nk, K, rot, kj[12];
     GLuint kt[12];
+    int np[2];
+    GLuint pb[2];
+    int an, a_v[10];
+    GLuint at[3];
+    float a_x, a_y, a_s;
 } Tr;
 static double t_pas = 1. / 240;
 static Tr tr_[4];
@@ -4269,6 +4483,7 @@ static void t_quad(GLuint t, float x0, float y0, float x1, float y1, float w, fl
     glVertex2f(x1, y1);
     glEnd();
 }
+static float t_o[3]; /* where the last scene was put: corner, scale */
 static void t_scene(Tr *s, GLuint tex, float x, float y, float z, int bord)
 {
     float k = (float)s->w / s->W, kv = (float)s->h / s->H, r = s->cam ? z / s->z : 1, X = s->cam ? (x - s->x * r) * k : 0,
@@ -4279,6 +4494,9 @@ static void t_scene(Tr *s, GLuint tex, float x, float y, float z, int bord)
         Y = floorf(Y + .5f);
         r = 1;
     }
+    t_o[0] = X;
+    t_o[1] = Y;
+    t_o[2] = r;
     t_quad(tex, X, Y, X + s->w * r, Y + s->h * r, s->w, s->h, zo && op_f2, bord);
 }
 /* scope lens, centred on the cursor: reads the picture already assembled. As in the game (0x90be30), each point is the average of its
@@ -4356,11 +4574,14 @@ static void t_lentille(Tr *s, float cx, float cy, int b)
     glEnable(GL_BLEND);
 }
 /* returns 0 if nothing changed since last time */
+static int mv_on = 1, mv_prevu;
+#include "rain.h"
+#include "ring.h"
 static int t_compose(int force)
 {
     static int gen = -1, ox, oy;
     static GLuint ovue;
-    static float px, py, pz;
+    static float px, py, pz, pa;
     EnterCriticalSection(&t_cs);
     if (t_cur < 0) {
         LeaveCriticalSection(&t_cs);
@@ -4384,6 +4605,11 @@ static int t_compose(int force)
                 if (s->kj[k] <= a * s->K + .01) vue = s->kt[k];
         }
     }
+    float av = 1; /* progress between the last two frames */
+    if ((s->np[0] || s->np[1]) && t_prec >= 0) {
+        av = (float)((t - t_t0) / t_T);
+        av = av < 0 ? 0 : av > 1 ? 1 : av;
+    }
     int dx = 0, dy = 0;
     POINT p;
     if (s->cur && GetForegroundWindow() == hw && GetCursorPos(&p)) {
@@ -4397,7 +4623,7 @@ static int t_compose(int force)
         dx = (int)floorf(p.x - s->vx + .5f - s->bx * s->w / s->W + .5f);
         dy = (int)floorf(p.y - s->vy + .5f - s->by * s->h / s->H + .5f);
     }
-    if (!force && gen == t_gen && ox == dx && oy == dy && px == x && py == y && pz == z && ovue == vue) {
+    if (!force && gen == t_gen && ox == dx && oy == dy && px == x && py == y && pz == z && ovue == vue && pa == av) {
         LeaveCriticalSection(&t_cs);
         return 0;
     }
@@ -4408,6 +4634,7 @@ static int t_compose(int force)
     px = x;
     py = y;
     pz = z;
+    pa = av;
     pglUseProgram(0);
     pglBindFramebuffer(GL_FRAMEBUFFER, 0);
     pglActiveTexture(GL_TEXTURE0);
@@ -4434,6 +4661,9 @@ static int t_compose(int force)
     glLoadIdentity();
     int glisse = s->cam && t_prec >= 0 && (x != s->x || y != s->y || z != s->z);
     Tr *p_ = t_prec >= 0 ? &tr_[t_prec] : 0;
+    GLuint vu_s = vue && vue != (p_ ? p_->t[0] : 0) ? vue : s->t[0];
+    t_o[0] = t_o[1] = 0;
+    t_o[2] = 1;
     if (vue && s->rot == 1)
         t_quad(vue, 0, 0, s->w, s->h, s->w, s->h, 0, 0);
     else if (vue && vue == p_->t[0]) { /* first in-between view not ready yet */
@@ -4443,6 +4673,8 @@ static int t_compose(int force)
         if (glisse) t_scene(p_, p_->t[0], x, y, z, 1);
         t_scene(s, vue ? vue : s->t[0], x, y, z, 0);
     }
+    if (s->cur) an_dessine(s, s->bx * s->w / s->W + dx, s->by * s->h / s->H + dy, t_o[0], t_o[1], t_o[2], vu_s, b);
+    pl_dessine(s, av);
     if (s->bd > 0) {
         glClearColor(0, 0, 0, 1);
         glScissor(s->vx, b, s->w, s->bd);
@@ -4568,7 +4800,7 @@ static void __cdecl attente(float ms)
 }
 static void t_lance(void)
 {
-    lu_pr = 0;
+    lu_pr = an_pr = an_tf = 0;
     LARGE_INTEGER q;
     QueryPerformanceFrequency(&q);
     t_f = (double)q.QuadPart;
@@ -4625,7 +4857,6 @@ static void fond_copie(int rend)
     pglBlitFramebuffer(0, 0, vw, vh, 0, 0, vw, vh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     pglBindFramebuffer(GL_FRAMEBUFFER, fbo);
 }
-static int mv_on = 1, mv_prevu;
 static void scene_(void)
 {
     if (!rt_on)
@@ -4711,6 +4942,7 @@ static void scene_(void)
         }
     }
     if (!rt_on && mv_prevu) fond_copie(0);
+    if (!rt_on) an_fond();
 modeles:
     if (nvu) {
         int tot = 0;
@@ -4813,19 +5045,27 @@ modeles:
                     o += m->nv;
                     continue;
                 }
-                int cou = v->cw < W || v->ch < H;
+                int cou = v->cw < W || v->ch < H, dm = 0;
                 if (grilles) {
                     float ma = 4 * v->s, b[4] = {v->x - (int)m->ox * v->s - ma, v->y - (int)m->oy * v->s - ma,
                                                  v->x + ((int)m->w - (int)m->ox) * v->s + ma, v->y + ((int)m->h - (int)m->oy) * v->s + ma};
+                    if (v->rep) { /* marker: its mesh gives its place */
+                        b[0] = v->x + m->v[0].x * v->s - ma;
+                        b[1] = v->y + m->v[0].y * v->s - ma;
+                        b[2] = v->x + m->v[4].x * v->s + ma;
+                        b[3] = v->y + m->v[4].y * v->s + ma;
+                    }
                     if (m->piece || v->on || cou) {
                         b[0] = b[1] = 0;
                         b[2] = W;
                         b[3] = H;
-                        cib_place(b, gx, gy, tot);
-                    } else
-                        cib_place(b, phase(v->x, p), phase(v->y, p), tot);
+                        cib_place(b, gx, gy, tot, 0);
+                    } else {
+                        dm = !v->demi;
+                        cib_place(b, phase(v->x, p), phase(v->y, p), tot, dm ? v : 0);
+                    }
                 }
-                uni_(v, d, 0);
+                uni_(v, d, dm ? 2 : 0);
                 if (cou) cadre(v);
                 if (v->on) {
                     onde4k(v, tot);
@@ -4857,7 +5097,7 @@ static int rt_nb, rt_mel;
 static double rt_ms;
 typedef struct {
     u32 cle;
-    float x, y, P[3];
+    float x, y, P[3], sx, sy;
     int ex, nv, nl, d;
     u32 sig;
 } Pos;
@@ -4895,6 +5135,8 @@ static void rt_garde(double t)
             Mod *m = vu[i].m;
             p->x = vu[i].x;
             p->y = vu[i].y;
+            p->sx = vu[i].sx;
+            p->sy = vu[i].sy;
             p->ex = vu[i].ex;
             memcpy(p->P, vu[i].P, 12);
             p->nv = 0;
@@ -5039,8 +5281,8 @@ static void rt_vues(int ti, double t0, int mode)
         memset(vus, 0, sizeof vus);
         for (int i = 0; mode == 2 && i < n; i++) {
             Vu *v = &vu[i];
-            v->x += mv_[i].dx * (1 - a);
-            v->y += mv_[i].dy * (1 - a);
+            v->x += v->gx = mv_[i].dx * (1 - a);
+            v->y += v->gy = mv_[i].dy * (1 - a);
             Mod *m = v->m;
             if (mv_[i].a < 0 || nmel + m->nv > 150000) continue;
             int deja = 0;
@@ -5048,11 +5290,11 @@ static void rt_vues(int ti, double t0, int mode)
                 if (ech[k].m == m) deja = 1;
             if (deja) continue;
             V *d = mel + nmel, *o = avv + av_[mv_[i].a].d, *c = m->v;
-            float b = 1 - a;
+            float b = 1 - a, sx = v->sx - av_[mv_[i].a].sx, sy = v->sy - av_[mv_[i].a].sy;
             for (int k = 0; k < m->nv; k++) {
                 d[k] = c[k];
-                d[k].x += (o[k].x - c[k].x) * b;
-                d[k].y += (o[k].y - c[k].y) * b;
+                d[k].x += (o[k].x - c[k].x + sx) * b;
+                d[k].y += (o[k].y - c[k].y + sy) * b;
                 d[k].z += (o[k].z - c[k].z) * b;
             }
             ech[nm].m = m;
@@ -5092,11 +5334,11 @@ static void rt_vues(int ti, double t0, int mode)
                     if (ech[k].m == m) deja = 1;
                 if (!deja) {
                     V *d = mel + nmel, *o = avv + p->d, *c = m->v;
-                    float b = 1 - a;
+                    float b = 1 - a, sx = v->sx - p->sx, sy = v->sy - p->sy;
                     for (int k = 0; k < m->nv; k++) {
                         d[k] = c[k];
-                        d[k].x += (o[k].x - c[k].x) * b;
-                        d[k].y += (o[k].y - c[k].y) * b;
+                        d[k].x += (o[k].x - c[k].x + sx) * b;
+                        d[k].y += (o[k].y - c[k].y + sy) * b;
                         d[k].z += (o[k].z - c[k].z) * b;
                     }
                     ech[nm].m = m;
@@ -5156,6 +5398,8 @@ static void rt_oubli(void)
     memset(sb_t, 0, sizeof sb_t);
 }
 #include "pause.h"
+#include "progress.h"
+#include "portrait.h"
 static int frais_;
 static void presente(void)
 {
@@ -5231,21 +5475,24 @@ static void presente(void)
         s->id = ca_id;
         s->bd = ci && W > 640 ? ci_by * vh / H : 0;
         int pa = pa_vu && pa_hd(); /* pause menu */
-        s->ui = (uion && actif) || pa;
-        s->cam = ca_ok && s->ui && uion == 1;
+        s->ui = (uion && actif) || pa || pr_;
+        s->cam = ca_ok && s->ui && uion == 1 && !pr_;
         s->nk = 0;
         s->rot = tourne;
-        s->cur = s->ui && (ui_b[5][2] > ui_b[5][0] || ui_b[8][2] > ui_b[8][0]);
+        s->cur = s->ui && !pr_ && (ui_b[5][2] > ui_b[5][0] || ui_b[8][2] > ui_b[8][0]);
         s->bx = ui_B[5][0];
         s->by = ui_B[5][1];
-        s->lu = s->ui && uion == 1 && W > 640 && !pa ? lu_on : 0;
+        s->lu = s->ui && uion == 1 && W > 640 && !pa && !pr_ ? lu_on : 0;
         s->le = cu_s * vw / W;
         t_range(s->t[0]);
         if (s->ui) {
             glDisable(GL_STENCIL_TEST);
             t_vide();
-            if (uion && actif) calques(base_, 0);
-            if (pa) pa_dessine();
+            if (uion && actif && !pr_) calques(base_, 0);
+            if (pr_)
+                pr_dessine();
+            else if (pa)
+                pa_dessine();
             t_range(s->t[1]);
             if (s->cur) {
                 t_vide();
@@ -5261,6 +5508,9 @@ static void presente(void)
             L("photo : %d persos, %dx%d, zoom %g\n", nvu, W, H, nvu ? vu[0].s : 0.);
             t_photo = 1;
         }
+        pl_publie(s);
+        an_publie(s);
+        if (pr_) s->np[0] = s->np[1] = s->an = 0;
         glFinish();
         {
             Tr *v = t_cur >= 0 ? &tr_[t_cur] : 0;
@@ -6017,8 +6267,10 @@ static void op_pose_page(void)
     *(u8 *)0x475320 = 0xeb; /* this page no longer changes the game's video mode on exit */
 }
 /* crash report: comm2enhanced_crash.txt (address, registers, stack), to find the cause afterwards */
+#include "audio.h"
 static LONG CALLBACK veh(EXCEPTION_POINTERS *e)
 {
+    if (au_faute(e)) return EXCEPTION_CONTINUE_EXECUTION;
     static int n;
     DWORD k = e->ExceptionRecord->ExceptionCode;
     if ((k >> 28) != 0xc || n >= 12) return 0;
@@ -6097,6 +6349,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD r, void *x)
     lg = fopen("comm2enhanced.log", "w");
     SetProcessDPIAware();
     AddVectoredExceptionHandler(1, veh);
+    au_pose();
     op_lit();
     co_pose();
     res_pose();
@@ -6158,6 +6411,10 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD r, void *x)
     jmp(0x96fc70, h_pol, 9);
     tr_onde = mktramp(0x433070, 6);
     jmp(0x433070, h_onde, 6);
+#if TEST
+    tr_essai = mktramp(0x59a6f0, 6);
+    jmp(0x59a6f0, h_essai, 6);
+#endif
     tr_fin = mktramp(0x91b5b0, 5);
     jmp(0x91b5b0, h_fin, 5);
     tr_plat = mktramp(0x4325c0, 7);
@@ -6212,6 +6469,16 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD r, void *x)
     }
     ci_pose();
     pa_pose();
+    pl_pose();
+    msg_pose();
+    pr_pose();
+    bo_pose();
+    if (TEST && GetFileAttributesA("PLUIE") != ~0u) { /* rain from the start */
+        static const u8 p[5] = {0xb8, 1, 0, 0, 0};
+        DWORD o;
+        VirtualProtect((void *)0x4e4a3d, 5, 0x40, &o);
+        memcpy((void *)0x4e4a3d, p, 5);
+    }
     tr_sil = mktramp(0x9469f0, 7);
     jmp(0x9469f0, h_sil, 7);
     jmp(0x415140, attente, 7);

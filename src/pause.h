@@ -30,6 +30,12 @@ static u16 *pa_verrou(u32 **out, int *pas)
     return (u16 *)(*out)[0];
 }
 static void pa_libere(u32 **out) { cs(0x42fee0, pa_cv, (u32)out); }
+static void pa_alloue(void)
+{
+    if (pa_s) return;
+    pa_s = malloc(PA_N * 2);
+    for (int i = 0; i < 4; i++) pa_p[i >> 1][i & 1] = calloc(PA_N, 2);
+}
 /* k: 0 backdrop, 1 windows. f is called twice */
 static u32 pa_rend(int k, u32 cible, u32 f, u32 ecx, u32 *a, int n)
 {
@@ -37,10 +43,7 @@ static u32 pa_rend(int k, u32 cible, u32 f, u32 ecx, u32 *a, int n)
     int pas;
     u16 *o;
     pa_cv = *(u32 *)cible;
-    if (!pa_s) {
-        pa_s = malloc(PA_N * 2);
-        for (int i = 0; i < 4; i++) pa_p[i >> 1][i & 1] = calloc(PA_N, 2);
-    }
+    pa_alloue();
     if (!(o = pa_verrou(&out, &pas))) return appel(f, ecx, a, n);
     for (int y = 0; y < 480; y++) memcpy(pa_s + y * 640, o + y * pas, 1280);
     pa_libere(&out);
