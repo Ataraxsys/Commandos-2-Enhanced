@@ -1,10 +1,10 @@
-# comm2enhanced
+# Commandos 2 Enhanced
 
 Unofficial mod for the original **Commandos 2: Men of Courage, released in 2001**. It adds resolutions up to 3840x2160 and draws the characters from their 3D models at that resolution.
 
 It does not work with *Commandos 2 - HD Remaster* (2020), which is a separate game.
 
-[Download the latest release](https://github.com/Ataraxsys/comm2enhanced/releases/latest) or jump to [Install](#install), [Settings](#settings), [Build](#build).
+[Download the latest release](https://github.com/Ataraxsys/Commandos-2-Enhanced/releases/latest) or jump to [Install](#install), [Settings](#settings), [Build](#build).
 
 ![Savo Island, whole map in 4K](images/savo_4k.jpg)
 
@@ -21,11 +21,11 @@ Here is Savo Island in both, zoomed out as far as each one allows:
 ## Install
 
 > [!WARNING]
-> Only tested on Linux (GE-Proton11-3, AMD card). On Windows it should need Windows 10 or later and OpenGL 3 or later. If you try it there, please open an [issue](https://github.com/Ataraxsys/comm2enhanced/issues) to say whether it worked.
+> Only tested on Linux (GE-Proton11-3, AMD card). On Windows it should need Windows 10 or later and OpenGL 3 or later. If you try it there, please open an [issue](https://github.com/Ataraxsys/Commandos-2-Enhanced/issues) to say whether it worked.
 
 You need the GOG `comm2.exe` of the 2001 game (version 1.20). It isn't included here, and the mod leaves the file untouched.
 
-1. Download the zip from the [latest release](https://github.com/Ataraxsys/comm2enhanced/releases/latest).
+1. Download the zip from the [latest release](https://github.com/Ataraxsys/Commandos-2-Enhanced/releases/latest).
 2. Put `dinput.dll` and `comm2enhanced.dll` next to `comm2.exe`.
 3. On Linux, add this to the Steam launch options. Without it the game starts unmodded.
 
@@ -147,7 +147,7 @@ Set these to `1` in `comm2enhanced.ini` and restart the game. In multiplayer, ev
 
 ## Problems
 
-Open an [issue](https://github.com/Ataraxsys/comm2enhanced/issues) and attach `comm2enhanced.log`. After a crash, add `comm2enhanced_crash.txt` as well. Both files are next to `comm2.exe`.
+Open an [issue](https://github.com/Ataraxsys/Commandos-2-Enhanced/issues) and attach `comm2enhanced.log`. After a crash, add `comm2enhanced_crash.txt` as well. Both files are next to `comm2.exe`.
 
 Multiplayer games can still go out of sync, as they did in 2001.
 
