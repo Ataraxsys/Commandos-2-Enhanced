@@ -53,7 +53,7 @@ To uninstall, delete `dinput.dll` and every file whose name starts with `comm2en
 
 The 2001 game renders its 3D characters at low resolution and pastes them onto the map. The mod renders the same models and textures at screen resolution, along with the portraits, interiors, water and hover outlines. The sniper scope is redrawn too, at the size of the cursor.
 
-All filters are off by default. You can turn on linear, sharp bilinear or FSR 1 separately for the textures, the 3D and the 2D.
+The picture is enlarged with sharp bilinear by default. You can choose no filter, linear, sharp bilinear or FSR 1 separately for the textures, the 3D and the 2D ([which one to pick](#filters)).
 
 ### Playing in 4K
 
@@ -64,7 +64,7 @@ All filters are off by default. You can turn on linear, sharp bilinear or FSR 1 
 - The pause menu keeps the game's resolution. The 2001 game switches to 640x480 for it.
 - Zooming out stops when the map fills the screen. A map smaller than your resolution is enlarged until it does. Interiors still have black around them, like in 2001.
 - The mission keeps running when you alt-tab.
-- Sound is output at 44 kHz, up from 22 kHz, so you can use better music files.
+- Sound is output at 44 kHz, up from 22 kHz, so you can use [better music files](#bonus-the-gog-soundtrack-in-the-game).
 - The graphics options page follows the language of your game (English, French, German or Spanish, and English for any other).
 
 Smooth movement and the HD pause menu are ideas from [Commandos2-ModernPatch](#credits).
@@ -116,7 +116,7 @@ The graphics settings are in the game under Options > Graphics options. They are
 | `resolution` | `640x480`, `800x600`, `1024x768`, `1280x720`, `1920x1080`, `2560x1440`, `3840x2160` |
 | `render_3d` | percent: `100` original, `9900` max. The `0` to `4` levels of older versions still work |
 | `interface_scale`, `cursor_scale` | percent: `100` smallest, `9900` max |
-| `filter_textures`, `filter_3d`, `filter_2d` | `0` off, `1` linear, `2` sharp bilinear, `3` FSR 1 |
+| `filter_textures`, `filter_3d`, `filter_2d` | `0` off, `1` linear, `2` sharp bilinear (default), `3` FSR 1 |
 | `smooth_movement` | `1` characters move at the screen refresh rate (default), `0` at 25 fps |
 | `hd_pause_menu` | `1` pause menu at the game's resolution (default), `0` in 640x480 |
 | `fine_waves` | `0` noise and explosion waves with the pixels of the 2001 game (default), `1` as fine as `render_3d` |
@@ -129,13 +129,21 @@ In the game, the sliders for 3D rendering, interface size and cursor size have 2
 
 `render_3d` sets how finely the 3D models are drawn. `100` keeps the pixels of the 2001 game and `9900` uses the full screen resolution. The pictures show original, x1.25, x1.5 and max on the same scene in 4K.
 
-No filter (default):
+Why so many steps? The maps are low-resolution 2D pictures, and I find that characters at max stand out too much against them. I didn't want to give the maps an ugly upscale like the 2020 HD Remaster. Here you can set how sharp the characters are instead. The steps are closer together at the low end, where the choice matters most.
+
+No filter:
 
 ![3D rendering levels, no filter](images/render_3d.png)
 
-Sharp bilinear (`filter_textures=2`, `filter_3d=2`):
+Sharp bilinear (default):
 
 ![3D rendering levels, sharp bilinear](images/render_3d_sharp_bilinear.jpg)
+
+### Filters
+
+I recommend sharp bilinear, the default. It stays close to the look of the 2001 game, but the picture is cleaner and loses less detail when it is enlarged.
+
+FSR 1 is available, but I don't recommend it: it looks ugly on the map. It might pass on the 3D models (`filter_3d=3`), and even there I prefer sharp bilinear.
 
 ### Optional changes
 
@@ -147,6 +155,22 @@ Set these to `1` in `comm2enhanced.ini` and restart the game. In multiplayer, ev
 | `death_as_normal` | in the two harder difficulties, a dead character can be healed and the mission goes on, as in normal |
 | `medkit_in_water` | the medical kit works while swimming and diving |
 | `trade_crash_fix` | fixes a crash when trading items in multiplayer |
+
+## Bonus: the GOG soundtrack in the game
+
+The music of the 2001 game is in 22 kHz. GOG gives the soundtrack in 44 kHz as an extra with the game, and `tools/music.py` uses it to rebuild 31 of the game's 44 pieces of music. This is the music I play with.
+
+1. Download the soundtrack from the game's extras in your GOG library (`Commandos2Soundtrack.zip`).
+2. Install Python 3, `numpy` and [ffmpeg](https://ffmpeg.org).
+3. Download this repository (Code > Download ZIP) and run:
+
+   ```sh
+   python3 tools/music.py "path/to/Commandos 2" Commandos2Soundtrack.zip
+   ```
+
+It writes about 500 MB of `M_*.WAV` files in `DATA/SONIDOS`, next to `comm2.exe`. Each piece keeps the length and volume of the original, so it still loops at the right place. The other 13 pieces have no good match in the soundtrack and stay as they are.
+
+To go back to the original music, delete these files. The mod has to be installed, because the 2001 game only outputs sound at 22 kHz.
 
 ## Problems
 
@@ -173,6 +197,7 @@ The Python 3 scripts in [`tools/`](tools) read the files of the 2001 game.
 | `pck.py` | lists and extracts the files in `DATA.PCK` |
 | `grl.py` | converts `.GRL` pictures (menus, interface) to PNG and packs edited ones into a new `.GRL` |
 | `fnc.py` | exports `.FNC` fonts to PNG |
+| `music.py` | rebuilds the game's music from the [GOG soundtrack](#bonus-the-gog-soundtrack-in-the-game) |
 
 <details>
 <summary>Examples</summary>

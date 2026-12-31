@@ -31,7 +31,7 @@ static int W = 640, H = 480;
 static HWND hw;
 static int DW, DH, vx, vy, vw, vh, aw, ah; /* aw,ah: area used on screen; vw,vh: render size */
 /* settings of the Graphics options page, kept in <DLL name>.ini */
-static int op_natif, op_res = 3, op_rendu = 9900, op_ui = 150, op_cu = 150, op_ft, op_f3, op_f2,
+static int op_natif, op_res = 3, op_rendu = 9900, op_ui = 150, op_cu = 150, op_ft = 2, op_f3 = 2, op_f2 = 2,
                      on_fin; /* filters: model textures, 3D upscaling, 2D */
 static const int res_l[7] = {640, 800, 1024, 1280, 1920, 2560, 3840}, res_h[7] = {480, 600, 768, 720, 1080, 1440, 2160};
 #define NUI 22
@@ -43,14 +43,21 @@ static float ui_max(int w, int h)
     float a = w / 640.f, b = h / 480.f;
     return a < b ? a : b;
 }
-/* these sliders have NUI steps in every resolution, evenly spaced from 1 to the maximum m; multiples of 1/q are kept exact */
+/* these sliders have NUI steps in every resolution, from 1 to the maximum m: evenly spaced for the interface and the cursor (q = 2), each a
+ * constant factor above the previous one for the 3D rendering (q = 4), where low values matter most. Multiples of 1/q are kept exact */
 static int ui_nb(float m) { return m > 1.01f ? NUI : 2; }
+static float ui_brut(float m, int i, int q)
+{
+    float a = (float)i / (ui_nb(m) - 1);
+    return q == 4 ? powf(m, a) : 1 + (m - 1) * a;
+}
 static float ui_cran(float m, int i, int q)
 {
-    int n = ui_nb(m);
-    if (i >= n - 1) return m;
-    float d = (m - 1) / (n - 1), f = 1 + d * i, e = floorf(f * q + .5f) / q;
-    return i && e < m - .01f && f - e < d * .49f && e - f < d * .51f ? e : f;
+    if (i >= ui_nb(m) - 1) return m;
+    if (!i) return 1;
+    float f = ui_brut(m, i, q), e = floorf(f * q + .5f) / q;
+    /* the step nearest to the round value takes it */
+    return e > 1 && e < m - .01f && e - ui_brut(m, i - 1, q) > f - e + .0001f && ui_brut(m, i + 1, q) - e > e - f - .0001f ? e : f;
 }
 static int ui_ind(float m, int p, int q) /* step nearest to a size in percent */
 {
@@ -94,20 +101,20 @@ typedef void(APIENTRY *PSUB)(void);
     X(PFNGLGETPROGRAMIVPROC, glGetProgramiv)                                                                                               \
     X(PFNGLUSEPROGRAMPROC, glUseProgram)                                                                                                   \
     X(PFNGLBINDATTRIBLOCATIONPROC, glBindAttribLocation)                                                                                   \
-    X(PFNGLGETUNIFORMLOCATIONPROC, glGetUniformLocation) X(PFNGLUNIFORM1IPROC, glUniform1i) X(PFNGLUNIFORM4FPROC, glUniform4f)             \
-        X(PFNGLUNIFORM2FPROC, glUniform2f) X(PFNGLVERTEXATTRIBPOINTERPROC, glVertexAttribPointer)                                          \
-            X(PFNGLENABLEVERTEXATTRIBARRAYPROC, glEnableVertexAttribArray)                                                                 \
-                X(PFNGLDISABLEVERTEXATTRIBARRAYPROC, glDisableVertexAttribArray) X(PFNGLGENBUFFERSPROC, glGenBuffers)                      \
-                    X(PFNGLBINDBUFFERPROC, glBindBuffer) X(PFNGLMAPBUFFERRANGEPROC, glMapBufferRange)                                      \
-                        X(PFNGLBUFFERSTORAGEPROC, glBufferStorage) X(PFNGLTEXBUFFERPROC, glTexBuffer) X(PFNGLUNIFORM3IPROC, glUniform3i)   \
-                            X(PFNGLDELETEBUFFERSPROC, glDeleteBuffers) X(PFNGLBUFFERDATAPROC, glBufferData)                                \
-                                X(PFNGLACTIVETEXTUREPROC, glActiveTexture) X(PFNGLGENFRAMEBUFFERSPROC, glGenFramebuffers)                  \
-                                    X(PFNGLBINDFRAMEBUFFERPROC, glBindFramebuffer) X(PFNGLGENRENDERBUFFERSPROC, glGenRenderbuffers)        \
-                                        X(PFNGLBINDRENDERBUFFERPROC, glBindRenderbuffer)                                                   \
-                                            X(PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC, glRenderbufferStorageMultisample)                   \
-                                                X(PFNGLFRAMEBUFFERRENDERBUFFERPROC, glFramebufferRenderbuffer)                             \
-                                                    X(PFNGLCHECKFRAMEBUFFERSTATUSPROC, glCheckFramebufferStatus)                           \
-                                                        X(PFNGLBLITFRAMEBUFFERPROC, glBlitFramebuffer)
+    X(PFNGLGETUNIFORMLOCATIONPROC, glGetUniformLocation)                                                                                   \
+    X(PFNGLUNIFORM1IPROC, glUniform1i)                                                                                                     \
+    X(PFNGLUNIFORM4FPROC, glUniform4f) X(PFNGLUNIFORM2FPROC, glUniform2f) X(PFNGLVERTEXATTRIBPOINTERPROC, glVertexAttribPointer)           \
+        X(PFNGLENABLEVERTEXATTRIBARRAYPROC, glEnableVertexAttribArray) X(PFNGLDISABLEVERTEXATTRIBARRAYPROC, glDisableVertexAttribArray)    \
+            X(PFNGLGENBUFFERSPROC, glGenBuffers) X(PFNGLBINDBUFFERPROC, glBindBuffer) X(PFNGLMAPBUFFERRANGEPROC, glMapBufferRange)         \
+                X(PFNGLBUFFERSTORAGEPROC, glBufferStorage) X(PFNGLTEXBUFFERPROC, glTexBuffer) X(PFNGLUNIFORM3IPROC, glUniform3i)           \
+                    X(PFNGLDELETEBUFFERSPROC, glDeleteBuffers) X(PFNGLBUFFERDATAPROC, glBufferData)                                        \
+                        X(PFNGLACTIVETEXTUREPROC, glActiveTexture) X(PFNGLGENFRAMEBUFFERSPROC, glGenFramebuffers)                          \
+                            X(PFNGLBINDFRAMEBUFFERPROC, glBindFramebuffer) X(PFNGLGENRENDERBUFFERSPROC, glGenRenderbuffers)                \
+                                X(PFNGLBINDRENDERBUFFERPROC, glBindRenderbuffer)                                                           \
+                                    X(PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC, glRenderbufferStorageMultisample)                           \
+                                        X(PFNGLFRAMEBUFFERRENDERBUFFERPROC, glFramebufferRenderbuffer)                                     \
+                                            X(PFNGLCHECKFRAMEBUFFERSTATUSPROC, glCheckFramebufferStatus)                                   \
+                                                X(PFNGLBLITFRAMEBUFFERPROC, glBlitFramebuffer)
 #define X(t, n) static t p##n;
 GLF(X)
 #undef X
@@ -6152,7 +6159,7 @@ static void co_pose(void)
     FlushInstructionCache(GetCurrentProcess(), 0, 0);
     if (neuf || GetFileAttributesA(op_ini()) == ~0u) op_ecrit();
 }
-/* first start: largest resolution the screen can show, interface as large as in 1280x720, no filter */
+/* first start: largest resolution the screen can show, interface as large as in 1280x720, sharp bilinear */
 static void op_defaut(void)
 {
     int w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN);
