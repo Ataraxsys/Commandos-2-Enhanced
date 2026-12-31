@@ -31,18 +31,35 @@ static int W = 640, H = 480;
 static HWND hw;
 static int DW, DH, vx, vy, vw, vh, aw, ah; /* aw,ah: area used on screen; vw,vh: render size */
 /* settings of the Graphics options page, kept in <DLL name>.ini */
-static int op_natif, op_res = 3, op_rendu = 4, op_ui = 2, op_cu = 2, op_ft, op_f3, op_f2,
+static int op_natif, op_res = 3, op_rendu = 9900, op_ui = 150, op_cu = 150, op_ft, op_f3, op_f2,
                      on_fin; /* filters: model textures, 3D upscaling, 2D */
 static const int res_l[7] = {640, 800, 1024, 1280, 1920, 2560, 3840}, res_h[7] = {480, 600, 768, 720, 1080, 1440, 2160};
 #define NUI 22
-static const float ui_v[NUI] = {1.f, 1.25f, 4 / 3.f,  1.5f, 5 / 3.f,  1.75f, 2.f, 2.25f, 7 / 3.f,  2.5f, 8 / 3.f, 2.75f,
-                                3.f, 3.25f, 10 / 3.f, 3.5f, 11 / 3.f, 3.75f, 4.f, 4.25f, 13 / 3.f, 99.f}; /* the last one: MAX */
+#define UI_MAX 9900 /* 3D rendering, interface and cursor sizes, in percent */
 
 static int ci;
 static float ui_max(int w, int h)
 {
     float a = w / 640.f, b = h / 480.f;
     return a < b ? a : b;
+}
+/* these sliders have NUI steps in every resolution, evenly spaced from 1 to the maximum m; multiples of 1/q are kept exact */
+static int ui_nb(float m) { return m > 1.01f ? NUI : 2; }
+static float ui_cran(float m, int i, int q)
+{
+    int n = ui_nb(m);
+    if (i >= n - 1) return m;
+    float d = (m - 1) / (n - 1), f = 1 + d * i, e = floorf(f * q + .5f) / q;
+    return i && e < m - .01f && f - e < d * .49f && e - f < d * .51f ? e : f;
+}
+static int ui_ind(float m, int p, int q) /* step nearest to a size in percent */
+{
+    int b = ui_nb(m) - 1;
+    if (p <= 100) return 0;
+    if (p >= m * 100 - .5f) return b;
+    for (int i = b - 1; i >= 0; i--)
+        if (fabsf(ui_cran(m, i, q) * 100 - p) < fabsf(ui_cran(m, b, q) * 100 - p)) b = i;
+    return b;
 }
 static int actif = 1;
 static DWORD tid;
@@ -75,22 +92,22 @@ typedef void(APIENTRY *PSUB)(void);
     X(PFNGLATTACHSHADERPROC, glAttachShader)                                                                                               \
     X(PFNGLLINKPROGRAMPROC, glLinkProgram)                                                                                                 \
     X(PFNGLGETPROGRAMIVPROC, glGetProgramiv)                                                                                               \
-    X(PFNGLUSEPROGRAMPROC, glUseProgram) X(PFNGLBINDATTRIBLOCATIONPROC, glBindAttribLocation)                                              \
-        X(PFNGLGETUNIFORMLOCATIONPROC, glGetUniformLocation) X(PFNGLUNIFORM1IPROC, glUniform1i) X(PFNGLUNIFORM4FPROC, glUniform4f)         \
-            X(PFNGLUNIFORM2FPROC, glUniform2f) X(PFNGLVERTEXATTRIBPOINTERPROC, glVertexAttribPointer)                                      \
-                X(PFNGLENABLEVERTEXATTRIBARRAYPROC, glEnableVertexAttribArray)                                                             \
-                    X(PFNGLDISABLEVERTEXATTRIBARRAYPROC, glDisableVertexAttribArray) X(PFNGLGENBUFFERSPROC, glGenBuffers)                  \
-                        X(PFNGLBINDBUFFERPROC, glBindBuffer) X(PFNGLMAPBUFFERRANGEPROC, glMapBufferRange)                                  \
-                            X(PFNGLBUFFERSTORAGEPROC, glBufferStorage) X(PFNGLTEXBUFFERPROC, glTexBuffer)                                  \
-                                X(PFNGLUNIFORM3IPROC, glUniform3i) X(PFNGLDELETEBUFFERSPROC, glDeleteBuffers)                              \
-                                    X(PFNGLBUFFERDATAPROC, glBufferData) X(PFNGLACTIVETEXTUREPROC, glActiveTexture)                        \
-                                        X(PFNGLGENFRAMEBUFFERSPROC, glGenFramebuffers) X(PFNGLBINDFRAMEBUFFERPROC, glBindFramebuffer)      \
-                                            X(PFNGLGENRENDERBUFFERSPROC, glGenRenderbuffers)                                               \
-                                                X(PFNGLBINDRENDERBUFFERPROC, glBindRenderbuffer)                                           \
-                                                    X(PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC, glRenderbufferStorageMultisample)           \
-                                                        X(PFNGLFRAMEBUFFERRENDERBUFFERPROC, glFramebufferRenderbuffer)                     \
-                                                            X(PFNGLCHECKFRAMEBUFFERSTATUSPROC, glCheckFramebufferStatus)                   \
-                                                                X(PFNGLBLITFRAMEBUFFERPROC, glBlitFramebuffer)
+    X(PFNGLUSEPROGRAMPROC, glUseProgram)                                                                                                   \
+    X(PFNGLBINDATTRIBLOCATIONPROC, glBindAttribLocation)                                                                                   \
+    X(PFNGLGETUNIFORMLOCATIONPROC, glGetUniformLocation) X(PFNGLUNIFORM1IPROC, glUniform1i) X(PFNGLUNIFORM4FPROC, glUniform4f)             \
+        X(PFNGLUNIFORM2FPROC, glUniform2f) X(PFNGLVERTEXATTRIBPOINTERPROC, glVertexAttribPointer)                                          \
+            X(PFNGLENABLEVERTEXATTRIBARRAYPROC, glEnableVertexAttribArray)                                                                 \
+                X(PFNGLDISABLEVERTEXATTRIBARRAYPROC, glDisableVertexAttribArray) X(PFNGLGENBUFFERSPROC, glGenBuffers)                      \
+                    X(PFNGLBINDBUFFERPROC, glBindBuffer) X(PFNGLMAPBUFFERRANGEPROC, glMapBufferRange)                                      \
+                        X(PFNGLBUFFERSTORAGEPROC, glBufferStorage) X(PFNGLTEXBUFFERPROC, glTexBuffer) X(PFNGLUNIFORM3IPROC, glUniform3i)   \
+                            X(PFNGLDELETEBUFFERSPROC, glDeleteBuffers) X(PFNGLBUFFERDATAPROC, glBufferData)                                \
+                                X(PFNGLACTIVETEXTUREPROC, glActiveTexture) X(PFNGLGENFRAMEBUFFERSPROC, glGenFramebuffers)                  \
+                                    X(PFNGLBINDFRAMEBUFFERPROC, glBindFramebuffer) X(PFNGLGENRENDERBUFFERSPROC, glGenRenderbuffers)        \
+                                        X(PFNGLBINDRENDERBUFFERPROC, glBindRenderbuffer)                                                   \
+                                            X(PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC, glRenderbufferStorageMultisample)                   \
+                                                X(PFNGLFRAMEBUFFERRENDERBUFFERPROC, glFramebufferRenderbuffer)                             \
+                                                    X(PFNGLCHECKFRAMEBUFFERSTATUSPROC, glCheckFramebufferStatus)                           \
+                                                        X(PFNGLBLITFRAMEBUFFERPROC, glBlitFramebuffer)
 #define X(t, n) static t p##n;
 GLF(X)
 #undef X
@@ -2441,8 +2458,8 @@ static int so_ui, so_pris;
 static int ui_act(void) { return W > 640; }
 static float ui_fac(int o)
 {
-    float m = ui_max(W, H), f = ui_v[o];
-    return f < m ? f : m;
+    float m = ui_max(W, H);
+    return ui_cran(m, ui_ind(m, o, 2), 2);
 }
 static float ci_g(void);
 static float ui_e(int k)
@@ -4060,14 +4077,29 @@ static void onde4k(Vu *v, int base)
 static void lots(Mod *m, int o, int demi);
 static void uni_(Vu *v, int i, int libre);
 static void uni_m(Vu *v, GLint l);
-/* 3D rendering: points per map pixel (ORIGINAL 1, X1.25, X1.5, X2); MAX: one point per game pixel. Returns the side of a point, in game
- * pixels. Models are drawn in a target of that fineness (transparent, premultiplied colours), then placed on the picture */
+/* 3D rendering: points per map pixel, from ORIGINAL (1) to the zoom a mission starts with; 0 for MAX: one point per game pixel */
+static float rd_n(void)
+{
+    static int p, w, h;
+    static float n;
+    if (p != op_rendu || w != W || h != H) {
+        p = op_rendu;
+        w = W;
+        h = H;
+        float m = zo_base();
+        int i = ui_ind(m, p, 4);
+        n = i == ui_nb(m) - 1 ? 0 : ui_cran(m, i, 4);
+    }
+    return n;
+}
+/* Returns the side of a point, in game pixels. Models are drawn in a target of that fineness (transparent, premultiplied colours), then
+ * placed on the picture */
 static float pas3(float z, float jeu)
 {
-    static const float n[4] = {1, 1.25f, 1.5f, 2};
+    float n = rd_n();
     if (z < 1) z = 1;
-    if (op_rendu >= 4) return jeu;
-    z /= n[op_rendu];
+    if (!n) return jeu;
+    z /= n;
     return z > jeu ? z : jeu;
 } /* never finer than the game resolution (the window's) */
 static float phase(float v, float p)
@@ -4098,7 +4130,7 @@ static void cib_debut(float p, float x, float y)
     c_f1 = fb1;
     vw = (int)(W * m) + 4;
     vh = (int)(H * m) + 4;
-    mkfbo(2, op_rendu ? MSC : 0);
+    mkfbo(2, op_rendu > 100 ? MSC : 0);
     c_p = p;
     c_x = x;
     c_y = y;
@@ -5079,7 +5111,7 @@ modeles:
             float gx = cale ? phase(-(msx + mox) * mzo, p) : 0, gy = cale ? phase(-(msy + moy) * mzo, p) : 0;
             /* below MAX, the points are visible: each character has its own grid, which moves with it. On a common, still grid its points
              * change at every step, and the eye sees a much finer picture than the setting */
-            int grilles = op_rendu < 4 && p > 1.01f;
+            int grilles = rd_n() && p > 1.01f;
             if (grilles) {
                 cib_debut(p, -p, -p);
                 cib_grille(gx, gy);
@@ -5289,7 +5321,7 @@ static int mv_bouge(double t)
             }
             Mod *m = v->m;
             Pos *p = &av_[k];
-            if (op_rendu < 4 || v->con || m->piece || !p->nv || p->nv != m->nv || p->nl != m->nl || p->sig != signe(m)) break;
+            if (rd_n() || v->con || m->piece || !p->nv || p->nv != m->nv || p->nl != m->nl || p->sig != signe(m)) break;
             V *o = avv + p->d, *c = m->v;
             int pareil = 1, bon = 1;
             for (int j = 0; j < m->nv; j++) {
@@ -6120,12 +6152,6 @@ static void co_pose(void)
     FlushInstructionCache(GetCurrentProcess(), 0, 0);
     if (neuf || GetFileAttributesA(op_ini()) == ~0u) op_ecrit();
 }
-static int op_taille(int v, int d)
-{
-    for (int i = 0; i < NUI; i++)
-        if (v == (int)(ui_v[i] * 100)) return i;
-    return d;
-}
 /* first start: largest resolution the screen can show, interface as large as in 1280x720, no filter */
 static void op_defaut(void)
 {
@@ -6133,9 +6159,7 @@ static void op_defaut(void)
     op_res = 3;
     for (int i = 3; i < 7; i++)
         if (res_l[i] <= w && res_h[i] <= h) op_res = i;
-    float z = res_h[op_res] / 720.f;
-    for (int i = 0; i < NUI - 1; i++)
-        if (ui_v[i] <= z + .01f) op_ui = op_cu = i;
+    op_ui = op_cu = res_h[op_res] * 100 / 720;
 }
 static void op_lit(void)
 {
@@ -6147,19 +6171,24 @@ static void op_lit(void)
     static const struct {
         const char *n;
         int *v, max;
-    } r[7] = {{"render_3d", &op_rendu, 4},    {"filter_textures", &op_ft, 3}, {"filter_3d", &op_f3, 3},  {"filter_2d", &op_f2, 3},
-              {"smooth_movement", &mv_on, 1}, {"hd_pause_menu", &pa_op, 1},   {"fine_waves", &on_fin, 1}};
+    } r[6] = {{"filter_textures", &op_ft, 3}, {"filter_3d", &op_f3, 3},     {"filter_2d", &op_f2, 3},
+              {"smooth_movement", &mv_on, 1}, {"hd_pause_menu", &pa_op, 1}, {"fine_waves", &on_fin, 1}};
     while (fgets(li, sizeof li, f)) {
         if (sscanf(li, " %31[^ =\t\r\n]%*[ =\t]%d", n, &v) != 2 || n[0] == ';' || n[0] == '#' || n[0] == '[') continue;
         for (int k = 0; k < NCO; k++)
             if (!strcmp(n, co_nom[k])) co_v[k] = v != 0;
-        for (int k = 0; k < 7; k++)
+        for (int k = 0; k < 6; k++)
             if (!strcmp(n, r[k].n) && v >= 0 && v <= r[k].max) *r[k].v = v;
         if (!strcmp(n, "resolution") && (e = strpbrk(li, "xX")))
             for (int i = 0; i < 7; i++)
                 if (res_l[i] == v && res_h[i] == atoi(e + 1)) op_res = i;
-        if (!strcmp(n, "interface_scale")) op_ui = op_taille(v, op_ui);
-        if (!strcmp(n, "cursor_scale")) op_cu = op_taille(v, op_cu);
+        if (!strcmp(n, "render_3d")) { /* 0 to 4: levels of versions 1.0 and 1.1 */
+            static const int a[5] = {100, 125, 150, 200, UI_MAX};
+            if (v >= 0 && v < 5) op_rendu = a[v];
+            if (v >= 100) op_rendu = v < UI_MAX ? v : UI_MAX;
+        }
+        if (!strcmp(n, "interface_scale") && v >= 100) op_ui = v < UI_MAX ? v : UI_MAX;
+        if (!strcmp(n, "cursor_scale") && v >= 100) op_cu = v < UI_MAX ? v : UI_MAX;
     }
     fclose(f);
 }
@@ -6175,12 +6204,12 @@ static void op_ecrit(void)
             res_l[op_res], res_h[op_res]);
     fprintf(
         f,
-        "; 0 = original, 1 = x1.25, 2 = x1.5, 3 = x2, 4 = max\nrender_3d=%d\n; percent, 9900 = max\ninterface_scale=%d\ncursor_scale=%d\n; "
+        "; percent: 100 = original, 9900 = max\nrender_3d=%d\ninterface_scale=%d\ncursor_scale=%d\n; "
         "0 = off, 1 = linear, 2 = sharp bilinear, 3 = FSR\nfilter_textures=%d\nfilter_3d=%d\nfilter_2d=%d\n"
         "; Characters and vehicles move at the screen's refresh rate: 1 = on, 0 = off\nsmooth_movement=%d\n"
         "; Pause menu over the mission at the game resolution: 1 = on, 0 = off (640x480), applied at next start\nhd_pause_menu=%d\n"
         "; Noise and explosion waves: 0 = pixels of the original game, 1 = as fine as render_3d, applied at next start\nfine_waves=%d\n",
-        op_rendu, (int)(ui_v[op_ui] * 100), (int)(ui_v[op_cu] * 100), op_ft, op_f3, op_f2, mv_on, pa_op, on_fin);
+        op_rendu, op_ui, op_cu, op_ft, op_f3, op_f2, mv_on, pa_op, on_fin);
     fprintf(f, "\n; Optional changes to the base game: 1 = on, 0 = off, applied at next start.\n; Multiplayer: all players should use the "
                "same values.\n");
     for (int k = 0; k < NCO; k++)
@@ -6193,35 +6222,47 @@ static void op_ecrit(void)
  * Pictures: comm2enhanced.grl, made from the player's own menu pictures and fonts (page_options.h). Sliders, values, clicks, Esc: the
  * game's code. */
 #define TC __attribute__((thiscall))
-static int ui_dispo(int i) { return i == NUI - 1 || i == 0 || ui_v[i] < ui_max(res_l[op_res], res_h[op_res]) - .01f; }
-/* the slider only offers the sizes possible in the chosen resolution, then MAX */
-static int ui_nb(void)
-{
-    int n = 0;
-    for (int i = 0; i < NUI; i++) n += ui_dispo(i);
-    return n;
-}
+/* highest value of slider i in the chosen resolution */
+static float op_m(int i) { return i == 1 ? zo_de(res_l[op_res], res_h[op_res]) : ui_max(res_l[op_res], res_h[op_res]); }
 static const char *op_nom[7][NUI] = {{"640X480", "800X600", "1024X768", "1280X720", "1920X1080", "2560X1440", "3840X2160"},
-                                     {"ORIGINAL", "X1,25", "X1,5", "X2", "MAX"},
-                                     {"X1",    "X1,25", "X1,33", "X1,5",  "X1,67", "X1,75", "X2",    "X2,25", "X2,33", "X2,5",  "X2,67",
-                                      "X2,75", "X3",    "X3,25", "X3,33", "X3,5",  "X3,67", "X3,75", "X4",    "X4,25", "X4,33", "MAX"},
-                                     {"X1",    "X1,25", "X1,33", "X1,5",  "X1,67", "X1,75", "X2",    "X2,25", "X2,33", "X2,5",  "X2,67",
-                                      "X2,75", "X3",    "X3,25", "X3,33", "X3,5",  "X3,67", "X3,75", "X4",    "X4,25", "X4,33", "MAX"},
+                                     {0},
+                                     {0},
+                                     {0},
                                      {"NON", "LINEAIRE", "SHARP BILINEAR", "FSR"},
                                      {"NON", "LINEAIRE", "SHARP BILINEAR", "FSR"},
                                      {"NON", "LINEAIRE", "SHARP BILINEAR", "FSR"}};
-static int op_nb[7] = {7, 5, NUI, NUI, 4, 4, 4};
+static char op_tx[4][NUI][12], op_vir = ',';
+static int op_nb[7] = {7, NUI, NUI, NUI, 4, 4, 4};
 static int *const op_v[7] = {&op_res, &op_rendu, &op_ui, &op_cu, &op_ft, &op_f3, &op_f2};
-static int op_val(int i)
+static int op_cent(int i) { return i > 0 && i < 4; } /* in percent: 1 3D rendering, 2 interface, 3 cursor */
+static int op_q(int i) { return i == 1 ? 4 : 2; }
+static int op_val(int i) { return op_cent(i) ? ui_ind(op_m(i), *op_v[i], op_q(i)) : *op_v[i]; }
+/* steps of these sliders in the chosen resolution, and their names */
+static void ui_noms(void)
 {
-    return i != 2 && i != 3 ? *op_v[i] : *op_v[i] < op_nb[i] - 1 ? *op_v[i] : op_nb[i] - 1;
-} /* 2 interface, 3 cursor */
+    for (int l = 1; l < 4; l++) {
+        float m = op_m(l);
+        int n = op_nb[l] = ui_nb(m);
+        for (int i = 0; i < n; i++) {
+            int c = (int)(ui_cran(m, i, op_q(l)) * 100 + .5f);
+            char *t = op_tx[l][i];
+            if (i == n - 1)
+                strcpy(t, "MAX");
+            else if (!i && l == 1)
+                strcpy(t, "ORIGINAL");
+            else {
+                int k = sprintf(t, "X%d", c / 100);
+                if (c % 100) k += sprintf(t + k, "%c%02d", op_vir, c % 100);
+                if (c % 100 && c % 10 == 0) t[k - 1] = 0;
+            }
+            op_nom[l][i] = t;
+        }
+    }
+}
 static void ui_plage(int i, u32 w)
 {
-    op_nb[i] = ui_nb();
-    if (!w) return;
     u32 *t = *(u32 **)(w + 0xdc);
-    for (int j = 0; j < op_nb[i]; j++) t[j] = (u32)op_nom[i][j == op_nb[i] - 1 ? NUI - 1 : j];
+    for (int j = 0; j < op_nb[i]; j++) t[j] = (u32)op_nom[i][j];
     *(u32 *)(w + 0xe0) = op_nb[i];
     u32 h[3] = {0, op_nb[i] - 1, op_val(i)};
     appel(0x8dfb90, w, h, 3);
@@ -6241,7 +6282,7 @@ static u32 TC op_init(u32 *p, u32 a, u32 b, u32 c, u32 d)
     u32 *cu = calloc(7, 4);
     if (!cu) return 0;
     p[0x33] = (u32)cu;
-    op_nb[2] = op_nb[3] = ui_nb();
+    ui_noms();
     for (int i = 0; i < 7; i++) {
         u32 w = op_alloc(0xec);
         if (!w) return 0;
@@ -6257,7 +6298,6 @@ static u32 TC op_init(u32 *p, u32 a, u32 b, u32 c, u32 d)
         *(u32 *)(w + 0xe4) = 0xffff;
         *(u32 *)(w + 0xe8) = *(u32 *)0xb5a674;
         *(u8 *)(w + 0xc1) = 1;
-        if (i == 2 || i == 3) ui_plage(i, w);
         cu[i] = w;
         ((void(TC *)(u32 *, u32))(*(u32 **)p)[0x13])(p, w);
     }
@@ -6314,11 +6354,11 @@ static void TC op_avis(u32 *p, u32 w, u32 e, u32 z)
                 v = v > d ? d + 1 : d - 1;
                 cs(0x8dfe70, w, v);
             }
-            *op_v[i] = (i == 2 || i == 3) && v == op_nb[i] - 1 ? NUI - 1 : v;
+            *op_v[i] = !op_cent(i) ? v : v == op_nb[i] - 1 ? UI_MAX : (int)(ui_cran(op_m(i), v, op_q(i)) * 100 + .5f);
             if (i == 0) {
                 res_pose();
-                ui_plage(2, c[2]);
-                ui_plage(3, c[3]);
+                ui_noms();
+                for (int k = 1; k < 4; k++) ui_plage(k, c[k]);
             }
             op_ecrit();
             L("option %d : %d %d %d %d %d %d %d\n", i, op_res, op_rendu, op_ui, op_cu, op_ft, op_f3, op_f2);
@@ -6347,16 +6387,7 @@ static void op_langue(int l)
         op_nom[i][0] = po_non[l];
         op_nom[i][1] = po_lin[l];
     }
-    if (!l)
-        for (int i = 1; i < 4; i++)
-            for (int j = 0; j < NUI; j++)
-                if (op_nom[i][j] && strchr(op_nom[i][j], ',')) {
-                    char *t = _strdup(op_nom[i][j]);
-                    if (t) {
-                        *strchr(t, ',') = '.';
-                        op_nom[i][j] = t;
-                    }
-                }
+    if (!l) op_vir = '.';
 }
 static void op_pose_page(void)
 {

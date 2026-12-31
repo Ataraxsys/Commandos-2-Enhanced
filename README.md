@@ -97,7 +97,7 @@ Inside a submarine:
 
 ![Interior](images/interior.jpg)
 
-A whole interior in 4K, with `render_3d=4`:
+A whole interior in 4K, with `render_3d=9900`:
 
 ![Interior in 4K, max 3D level](images/interior_4k.jpg)
 
@@ -114,8 +114,8 @@ The graphics settings are in the game under Options > Graphics options. They are
 | Setting | Values |
 |---|---|
 | `resolution` | `640x480`, `800x600`, `1024x768`, `1280x720`, `1920x1080`, `2560x1440`, `3840x2160` |
-| `render_3d` | `0` original, `1` x1.25, `2` x1.5, `3` x2, `4` max |
-| `interface_scale`, `cursor_scale` | percent, for example `300` |
+| `render_3d` | percent: `100` original, `9900` max. The `0` to `4` levels of older versions still work |
+| `interface_scale`, `cursor_scale` | percent: `100` smallest, `9900` max |
 | `filter_textures`, `filter_3d`, `filter_2d` | `0` off, `1` linear, `2` sharp bilinear, `3` FSR 1 |
 | `smooth_movement` | `1` characters move at the screen refresh rate (default), `0` at 25 fps |
 | `hd_pause_menu` | `1` pause menu at the game's resolution (default), `0` in 640x480 |
@@ -123,9 +123,11 @@ The graphics settings are in the game under Options > Graphics options. They are
 
 The last three are only in the file. Restart the game after changing them.
 
+In the game, the sliders for 3D rendering, interface size and cursor size have 22 steps in every resolution above 640x480, up to the largest value that resolution allows.
+
 ### 3D rendering levels
 
-`render_3d` sets how finely the 3D models are drawn. Low values keep the pixels of the 2001 game and `4` uses the full screen resolution. The pictures show levels 0, 1, 2 and 4 on the same scene in 4K.
+`render_3d` sets how finely the 3D models are drawn. `100` keeps the pixels of the 2001 game and `9900` uses the full screen resolution. The pictures show original, x1.25, x1.5 and max on the same scene in 4K.
 
 No filter (default):
 
