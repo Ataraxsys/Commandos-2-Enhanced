@@ -60,7 +60,7 @@ The picture is enlarged with sharp bilinear by default. You can choose no filter
 - The interface can be enlarged up to 4.5 times in 4K. The cursor has its own size setting.
 - Missions start with the original field of view, so soldiers stay easy to see. You can zoom out to the whole map from there.
 - The mouse, the camera and the wheel zoom move at your screen's refresh rate.
-- Characters move smoothly between game frames. So do the selection ring, the green marker and the noise waves on the ground.
+- Characters and the noise waves on the ground move smoothly between game frames.
 - The pause menu keeps the game's resolution. The 2001 game switches to 640x480 for it.
 - Zooming out stops when the map fills the screen. A map smaller than your resolution is enlarged until it does. Interiors still have black around them, like in 2001.
 - The mission keeps running when you alt-tab.

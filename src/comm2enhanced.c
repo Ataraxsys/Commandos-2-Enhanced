@@ -107,7 +107,7 @@ typedef void(APIENTRY *PSUB)(void);
         X(PFNGLENABLEVERTEXATTRIBARRAYPROC, glEnableVertexAttribArray) X(PFNGLDISABLEVERTEXATTRIBARRAYPROC, glDisableVertexAttribArray)    \
             X(PFNGLGENBUFFERSPROC, glGenBuffers) X(PFNGLBINDBUFFERPROC, glBindBuffer) X(PFNGLMAPBUFFERRANGEPROC, glMapBufferRange)         \
                 X(PFNGLBUFFERSTORAGEPROC, glBufferStorage) X(PFNGLTEXBUFFERPROC, glTexBuffer) X(PFNGLUNIFORM3IPROC, glUniform3i)           \
-                    X(PFNGLDELETEBUFFERSPROC, glDeleteBuffers) X(PFNGLBUFFERDATAPROC, glBufferData)                                        \
+                    X(PFNGLDELETEBUFFERSPROC, glDeleteBuffers) X(PFNGLBUFFERDATAPROC, glBufferData) X(PFNGLBUFFERSUBDATAPROC, glBufferSubData) X(PFNGLTEXIMAGE3DPROC, glTexImage3D) X(PFNGLTEXSUBIMAGE3DPROC, glTexSubImage3D)                                        \
                         X(PFNGLACTIVETEXTUREPROC, glActiveTexture) X(PFNGLGENFRAMEBUFFERSPROC, glGenFramebuffers)                          \
                             X(PFNGLBINDFRAMEBUFFERPROC, glBindFramebuffer) X(PFNGLGENRENDERBUFFERSPROC, glGenRenderbuffers)                \
                                 X(PFNGLBINDRENDERBUFFERPROC, glBindRenderbuffer)                                                           \
@@ -119,6 +119,9 @@ typedef void(APIENTRY *PSUB)(void);
 GLF(X)
 #undef X
 static HGLRC rc;
+static void *(APIENTRY *pFence)(GLenum, GLbitfield);
+static GLenum(APIENTRY *pAttend)(void *, GLbitfield, unsigned long long);
+static void(APIENTRY *pOteFence)(void *);
 static HDC dc;
 static HWND rcw;
 static GLuint prog, pbg, vbo, tbg, tocc, fbo, fb1;
@@ -251,6 +254,8 @@ static GLuint mkprog(const char *v, const char *f)
     }
     pglBindAttribLocation(P, 0, "p");
     pglBindAttribLocation(P, 1, "t");
+    static const char *at[6] = {"a0", "a1", "a2", "a3", "a4", "a5"};
+    for (int i = 0; i < 6; i++) pglBindAttribLocation(P, 2 + i, at[i]);
     pglLinkProgram(P);
     GLint k;
     pglGetProgramiv(P, GL_LINK_STATUS, &k);
@@ -266,6 +271,37 @@ typedef struct {
 static Tx tx[4096];
 static int ntx;
 static u32 tmp32[256 * 256];
+/* the same textures as layers of a single one: all characters can then be drawn together. Found by the number of the ordinary texture */
+#define NNT 256
+#define TCO 0x8C1A
+static struct {
+    u16 c, w, h; /* layer + 1 */
+} nt_[65536];
+static GLuint nt_t;
+static int nt_n;
+static void nt_oubli(int gl)
+{
+    memset(nt_, 0, sizeof nt_);
+    nt_n = 0;
+    if (gl) nt_t = 0;
+}
+static void nt_pose(GLuint id, int w, int h, void *px)
+{
+    if (id >= 65536 || !pglTexImage3D || !pglTexSubImage3D || (!nt_[id].c && nt_n >= NNT)) return;
+    if (!nt_t) {
+        glGenTextures(1, &nt_t);
+        glBindTexture(TCO, nt_t);
+        pglTexImage3D(TCO, 0, GL_RGBA8, 256, 256, NNT, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0);
+        glTexParameteri(TCO, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(TCO, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    }
+    if (!nt_[id].c) nt_[id].c = ++nt_n;
+    nt_[id].w = w;
+    nt_[id].h = h;
+    glBindTexture(TCO, nt_t);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    pglTexSubImage3D(TCO, 0, 0, 0, nt_[id].c - 1, w, h, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+}
 static Tx *texture(u32 *m, u32 pal)
 {
     if (!ok(m, 0x4c)) return 0;
@@ -292,6 +328,7 @@ static Tx *texture(u32 *m, u32 pal)
         if (ntx == 4096) {
             for (int i = 0; i < ntx; i++) glDeleteTextures(1, &tx[i].id);
             ntx = 0;
+            nt_oubli(0);
             L("textures cleared\n");
         }
         e = &tx[ntx++];
@@ -311,6 +348,7 @@ static Tx *texture(u32 *m, u32 pal)
     pglActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, e->id);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, tmp32);
+    nt_pose(e->id, w, h, tmp32);
     {
         int f = op_ft == 1 ? GL_LINEAR : GL_NEAREST;
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, f);
@@ -331,7 +369,7 @@ typedef struct {
 typedef struct Mod {
     struct Mod *next;
     u32 spr, w, h, ox, oy, data, vu;
-    u8 *cp;
+    u8 *cp, *jb;
     int nc;
     V *v;
     int nv;
@@ -346,8 +384,8 @@ static float pi_x, pi_y, pi_R[9];
 static Mod *pi_m;
 static Mod *tab[4096];
 static int nmod;
-static Mod *morts;
-static int neuf;
+static Mod *morts, *cm_[];
+static int neuf, cm_n, jo_n;
 static int mapok;
 static int nvu, navt, ax, ay, ah;
 static void enterre(void)
@@ -398,6 +436,8 @@ static void nouvelle(void)
         nvig = 0;
         nvu = navt = 0;
         ax = ay = ah = 0;
+        for (int i = 0; i < cm_n; i++) cm_[i]->jb = 0;
+        cm_n = jo_n = 0;
         enterre();
     }
 }
@@ -527,6 +567,7 @@ static GLuint texp(u8 *T, int w, int h, u16 *Q, int bande)
         if (ntx == 4096) {
             for (int i = 0; i < ntx; i++) glDeleteTextures(1, &tx[i].id);
             ntx = 0;
+            nt_oubli(0);
             L("textures cleared\n");
         }
         e = &tx[ntx++];
@@ -712,6 +753,7 @@ typedef struct {
     int ex, rep;
     float xr, yr, P[3], mdx, mdy;
     float sx, sy;
+    int cou; /* parts removed by the game: to be hidden once the frame is complete */
     int me, fixe; /* margin of the mask; mask held by the scenery */
     float gx, gy; /* shift from the position in the game's frame */
 } Vu;
@@ -1091,6 +1133,52 @@ static void dalles_attend(u32 g)
         t = (b.QuadPart - a.QuadPart) * 1000. / f.QuadPart;
     }
 }
+/* the game's own zoomed ground is slow and nothing of it stays on screen, apart from what shows through half-transparent sprites: its
+ * picture is enlarged here from the ground at scale 1, nearest pixel, on several cores. The ground at scale 1 is only asked again when
+ * the camera moves, and from time to time */
+static int sol_neuf = 1; /* ground at scale 1 changed: to be uploaded */
+static struct {
+    u32 g, d;
+    int x, y, w, h, z;
+    float o;
+} sol_c;
+static int sol_age, sol_lent;
+static int ag_x[4096], ag_p;
+static u16 *ag_o;
+static void ag_f(int b)
+{
+    int av = -1, Y0 = H * b / 16, Y1 = H * (b + 1) / 16;
+    for (int Y = Y0; Y < Y1; Y++) {
+        int y = (int)floorf((Y + .5f) / mzo + moy);
+        if (y < 0) y = 0;
+        if (y >= msh) y = msh - 1;
+        u16 *l = mapsrc + y * msw, *v = mapvue + Y * W;
+        if (y == av)
+            memcpy(v, v - W, W * 2);
+        else
+            for (int x = 0; x < W; x++) v[x] = l[ag_x[x]];
+        av = y;
+        memcpy(ag_o + Y * ag_p, v, W * 2);
+    }
+}
+static int agrandit(u32 ecx)
+{
+    u32 *out = 0, t = *(u32 *)ecx;
+    if (W > 4096 || cs(0x42feb0, t, (u32)&out) || !out) return 0;
+    if (out[1] < (u32)W * 2) {
+        cs(0x42fee0, t, (u32)&out);
+        return 0;
+    }
+    ag_o = (u16 *)out[0];
+    ag_p = out[1] / 2;
+    for (int X = 0; X < W; X++) {
+        int x = (int)floorf((X + .5f) / mzo + mox);
+        ag_x[X] = x < 0 ? 0 : x >= msw ? msw - 1 : x;
+    }
+    par(ag_f, 16);
+    cs(0x42fee0, t, (u32)&out);
+    return 1;
+}
 u32 tr_sol;
 /* ground: 0x953EA0(target,x,y,flag) */
 u32 __cdecl c_sol(u32 *a, u32 g)
@@ -1109,21 +1197,18 @@ u32 __cdecl c_sol(u32 *a, u32 g)
     if (!mapsrc || mapok || !plein(a[1])) return 0;
     float x = ((float *)a)[2], y = ((float *)a)[3], sc = o[11];
     if (sc <= 1.f || sc > (ci ? 64 : 8)) return 0; /* zoom in only: original pixels, no filter */
-    u32 r = appel(tr_sol, g, a + 1, 4);
-    mapok = 1;
     mzo = sc;
-    garde(a[1]);
-    if (mapok && sc != 1.f) {
-        msx = (int)floorf(-x / sc) - 3;
-        msy = (int)floorf(-y / sc) - 3;
-        msw = (int)ceilf(W / sc) + 7;
-        msh = (int)ceilf(H / sc) + 7;
-        mox = -x / sc - msx;
-        moy = -y / sc - msy;
-        if (msw > MW || msh > MH) {
-            mapok = 0;
-            return r | 0x100;
-        }
+    msx = (int)floorf(-x / sc) - 3;
+    msy = (int)floorf(-y / sc) - 3;
+    msw = (int)ceilf(W / sc) + 7;
+    msh = (int)ceilf(H / sc) + 7;
+    mox = -x / sc - msx;
+    moy = -y / sc - msy;
+    if (msw > MW || msh > MH) return 0;
+    mni = o[8];
+    int trous = dalles(g), z = (int)(sc * 65536), saut = sol_c.g != g || abs(sol_c.x - msx) > 300 || abs(sol_c.y - msy) > 300;
+    if (saut || trous || sol_age++ >= 8 || sol_c.z != z || sol_c.d != a[4] || sol_c.x != msx || sol_c.y != msy || sol_c.w != msw || sol_c.h != msh ||
+        sol_c.o != mni) {
         static u32 faux[32];
         faux[1] = (u32)mapsrc;
         faux[2] = msw * 2;
@@ -1138,13 +1223,38 @@ u32 __cdecl c_sol(u32 *a, u32 g)
         u32 b[5] = {(u32)cible, 0, 0, a[4], 0};
         ((float *)b)[1] = -msx;
         ((float *)b)[2] = -msy;
-        mni = o[8];
         float s1 = o[8], s2 = o[9];
         o[8] = o[9] = 1;
         appel(0x953c50, g, b, 5);
         o[8] = s1;
         o[9] = s2;
+        sol_c.g = g;
+        sol_c.d = a[4];
+        sol_c.x = msx;
+        sol_c.y = msy;
+        sol_c.w = msw;
+        sol_c.h = msh;
+        sol_c.z = z;
+        sol_c.o = mni;
+        sol_age = 0;
+        sol_neuf = 1;
+        /* after a jump: ground with holes at scale 1? Then the game's zoomed picture fills them */
+        if (trous) sol_lent = 1;
+        if (saut) {
+            int n = 0;
+            for (int i = 0; i < msw * msh; i += 13) n += !mapsrc[i];
+            if (n > msw * msh / 13 / 200) sol_lent = 6;
+        }
+    }
+    mapok = 1;
+    if (!sol_lent && agrandit(a[1])) return 0x101;
+    if (sol_lent) sol_lent--;
+    sol_age = 99;
+    u32 r = appel(tr_sol, g, a + 1, 4);
+    garde(a[1]);
+    if (mapok) {
         bouche(sc);
+        sol_neuf = 1;
     }
     return r | 0x100;
 }
@@ -1357,6 +1467,8 @@ static u32 map_(u32 *a, u32 ecx)
                 pcopie(mapsrc, W * 2, (u8 *)out[0], out[1], W * 2, H);
                 cs(0x42fee0, t, (u32)&out);
                 mapok = 1;
+                sol_neuf = 1;
+                sol_c.g = 0;
                 mzo = 1;
                 msw = W;
                 msh = H;
@@ -1392,6 +1504,8 @@ static u32 map_(u32 *a, u32 ecx)
     appel(tr_colle, ecx, a + 1, 11);
     garde(ecx);
 suite:
+    sol_neuf = 1;
+    sol_c.g = 0;
     if (mni != 1.f) {
         u32 c[11];
         memcpy(c, a + 1, 44);
@@ -1408,32 +1522,60 @@ suite:
 }
 static float arr(float v) { return v > 0 ? floorf(v + .00001f) : floorf(v); }
 /* returns 1 if the character is handled here (the game does not draw it) */
-/* submerged parts: the game's sprite is in empty/half/full/half segments; normal edges are 1 pixel, submerged parts form areas. Returns 0
- * nothing, 1 submerged (in *r), -1 empty sprite */
-static int immerge(u32 s, Mod *m, u8 **r)
+/* what the game's sprite covers, one byte per pixel: 1 half (edge), 2 full, 3 half and black, 0 nothing. Its lines are in
+ * empty/half/full/half segments. Returns the number of pixels covered, -1 if it cannot be read; *deux: two half pixels side by side on two
+ * lines in a row */
+static int couvre(u32 s, Mod *m, u8 *b, int *deux)
 {
-    static u8 b[1024 * 1024], d[1024 * 1024];
-    u32 *q = (u32 *)s;
-    int w = m->w, h = m->h, vus = 0, n = 0;
-    if (*q != 0xaea174 || w < 2 || h < 2 || w > 1024 || h > 1024 || !ok((void *)q[8], h * 4)) return 0;
+    u32 *q = (u32 *)s, *li = (u32 *)q[8], lo = ~0u, hi = 0;
+    int w = m->w, h = m->h, vus = 0, av = -2;
+    *deux = 0;
+    if (*q != 0xaea174 || w < 2 || h < 2 || w > 1024 || h > 1024 || !ok(li, h * 4)) return -1;
     for (int y = 0; y < h; y++) {
-        u8 *p = (u8 *)(((u32 *)q[8])[y] + q[9]), *o = b + y * w;
-        int x = 0, t = 0, g = 0;
-        memset(o, 0, w);
-        if (!ok(p, 2)) return 0;
+        if (li[y] < lo) lo = li[y];
+        if (li[y] > hi) hi = li[y];
+    }
+    int un = hi - lo < (u32)w * h * 4 + 4096 && ok((void *)(lo + q[9]), hi - lo + 2); /* one check for all lines */
+    memset(b, 0, w * h);
+    for (int y = 0; y < h; y++) {
+        u8 *p = (u8 *)(li[y] + q[9]), *o = b + y * w;
+        int x = 0, t = 0, g = 0, sui = 0, fin = -1, pa = 0;
+        if (!un && !ok(p, 2)) return -1;
         while (x < w && g++ < 4 * w) {
             int l = *p++;
-            if (t) {
-                u16 *c = (u16 *)p;
-                for (int i = 0; i < l && x + i < w; i++) o[x + i] = t == 2 ? 2 : c[i] ? 1 : 3;
+            if (t && l) {
+                int n = x + l > w ? w - x : l;
+                if (t == 2)
+                    memset(o + x, 2, n);
+                else {
+                    u16 *c = (u16 *)p;
+                    for (int i = 0; i < n; i++)
+                        if (c[i]) {
+                            o[x + i] = 1;
+                            sui = fin == x + i - 1 ? sui + 1 : 1;
+                            fin = x + i;
+                            if (sui > 1) pa = 1;
+                        } else
+                            o[x + i] = 3;
+                }
                 p += 2 * l;
                 vus += l;
             }
             x += l;
             t = (t + 1) & 3;
         }
+        if (pa) {
+            if (av == y - 1) *deux = 1;
+            av = y;
+        }
     }
-    if (!vus) return -1;
+    return vus;
+}
+/* submerged parts: normal edges are 1 half pixel, submerged parts form areas. Returns 0 nothing, 1 submerged (in *r) */
+static int immerge(u8 *b, Mod *m, u8 **r)
+{
+    static u8 d[1024 * 1024];
+    int w = m->w, h = m->h, n = 0;
     memset(d, 0, w * h);
     for (int y = 0; y + 1 < h; y++)
         for (int x = 0; x + 1 < w; x++) {
@@ -1455,59 +1597,59 @@ static int immerge(u32 s, Mod *m, u8 **r)
 }
 static int ui_cur = -1;
 /* parts removed by the game from the sprite (soldier at a window: his legs are not there): the model covers them, the sprite is empty
- * there. Only areas containing a full 2x2 square count; an edge or thin detail that differs is not a cut. Computed once per sprite; m->nc =
- * number of removed pixels */
-static u8 *coupe(u32 s, Mod *m)
+ * there. Only areas containing a full 2x2 square count; an edge or thin detail that differs is not a cut. Computed once per sprite, all the
+ * new ones of a frame together on several cores; m->nc = number of removed pixels, m->jb = what the sprite covers */
+#define NJO (8 << 20)
+static u8 jo_t[NJO];
+static Mod *cm_[256];
+__attribute__((target("sse2,fpmath=sse"), force_align_arg_pointer, noinline)) static void coupe_f(int k_)
 {
-    if (m->cp || m->nc < 0) return m->nc > 0 ? m->cp : 0;
+    Mod *m = cm_[k_];
+    if (!m || !m->jb) return;
+    u8 *b = m->jb;
+    int w = m->w, h = m->h, taille = w * h, n = 0, *pl = 0;
+    m->jb = 0;
     m->nc = -1;
-    int w = m->w, h = m->h;
-    u32 *q = (u32 *)s;
-    if (*q != 0xaea174 || w < 4 || h < 4 || w > 1024 || h > 1024 || !ok((void *)q[8], h * 4)) return 0;
-    static u8 b[1024 * 1024];
-    static int pl[1024 * 1024];
-    memset(b, 0, w * h); /* 1 in the sprite, 2 in the model */
-    for (int y = 0; y < h; y++) {
-        u8 *p = (u8 *)(((u32 *)q[8])[y] + q[9]);
-        int x = 0, t = 0, g = 0;
-        if (!ok(p, 2)) return 0;
-        while (x < w && g++ < 4 * w) {
-            int l = *p++;
-            if (t) {
-                for (int i = 0; i < l && x + i < w; i++) b[y * w + x + i] = 1;
-                p += 2 * l;
-            }
-            x += l;
-            t = (t + 1) & 3;
-        }
-    }
+    if (w < 4 || h < 4) return;
+    for (int i = 0; i < taille; i++) b[i] = b[i] != 0; /* 1 in the sprite, 2 in the model */
+    float ox = (int)m->ox - .5f, oy = (int)m->oy - .5f; /* character origin -> sprite corner, same as the renderer */
     for (int k = 0; k < m->nl; k++) {
         if (!m->l[k].tex) continue;
         V *v = m->v + m->l[k].first;
-        for (int i = 0; i + 2 < m->l[k].n; i += 3) {
-            V t_[3] = {v[i], v[i + 1], v[i + 2]}, *A = t_, *B = t_ + 1, *C = t_ + 2;
-            for (int j = 0; j < 3; j++) {
-                t_[j].x += (int)m->ox - .5f;
-                t_[j].y += (int)m->oy - .5f;
-            } /* character origin -> sprite corner, same as the renderer */
-            float d = (B->x - A->x) * (C->y - A->y) - (B->y - A->y) * (C->x - A->x);
-            if (!(fabsf(d) > 1e-6f) || !(fabsf(d) < 1e8f)) continue;
-            float yl = fminf(A->y, fminf(B->y, C->y)), yh = fmaxf(A->y, fmaxf(B->y, C->y)), xl = fminf(A->x, fminf(B->x, C->x)),
-                  xh = fmaxf(A->x, fmaxf(B->x, C->x));
+        for (int i = 0; i + 2 < m->l[k].n; i += 3, v += 3) {
+            float ax_ = v[0].x + ox, ay_ = v[0].y + oy, bx = v[1].x - v[0].x, by = v[1].y - v[0].y, cx = v[2].x - v[0].x,
+                  cy = v[2].y - v[0].y, d = bx * cy - by * cx;
+            if (!(d > 1e-6f || d < -1e-6f) || !(d < 1e8f && d > -1e8f)) continue;
+            float xl = 0, xh = 0, yl = 0, yh = 0;
+            if (bx < xl) xl = bx;
+            if (cx < xl) xl = cx;
+            if (bx > xh) xh = bx;
+            if (cx > xh) xh = cx;
+            if (by < yl) yl = by;
+            if (cy < yl) yl = cy;
+            if (by > yh) yh = by;
+            if (cy > yh) yh = cy;
+            xl += ax_;
+            xh += ax_;
+            yl += ay_;
+            yh += ay_;
+            if (!(xh >= 0 && yh >= 0 && xl < w && yl < h)) continue;
             int y0 = yl < 0 ? 0 : (int)yl, y1 = yh > h - 1 ? h - 1 : (int)yh, x0 = xl < 0 ? 0 : (int)xl, x1 = xh > w - 1 ? w - 1 : (int)xh;
-            for (int y = y0; y <= y1; y++)
-                for (int x = x0; x <= x1; x++) {
-                    float X = x + .5f, Y = y + .5f, e = ((B->x - A->x) * (Y - A->y) - (B->y - A->y) * (X - A->x)) / d,
-                          f = ((X - A->x) * (C->y - A->y) - (Y - A->y) * (C->x - A->x)) / d;
-                    if (e >= 0 && f >= 0 && e + f <= 1) b[y * w + x] |= 2;
-                }
+            d = 1 / d;
+            float ex = -by * d, ey = bx * d, fx = cy * d, fy = -cx * d;
+            for (int y = y0; y <= y1; y++) {
+                float X = x0 + .5f - ax_, Y = y + .5f - ay_, e = X * ex + Y * ey, f = X * fx + Y * fy;
+                u8 *o = b + y * w;
+                for (int x = x0; x <= x1; x++, e += ex, f += fx)
+                    if (e >= 0 && f >= 0 && e + f <= 1) o[x] |= 2;
+            }
         }
     }
-    int n = 0;
-    for (int y = 0; y + 1 < h; y++)
-        for (int x = 0; x + 1 < w; x++) {
-            u8 *o = b + y * w + x;
-            if ((o[0] & 3) == 2 && (o[1] & 3) == 2 && (o[w] & 3) == 2 && (o[w + 1] & 3) == 2)
+    for (int y = 0; y + 1 < h; y++) {
+        u8 *o = b + y * w;
+        for (int x = 0; x + 1 < w; x++, o++)
+            if ((o[0] & 3) == 2 && (o[1] & 3) == 2 && (o[w] & 3) == 2 && (o[w + 1] & 3) == 2) {
+                if (!pl && !(pl = malloc(taille * 4))) return;
                 for (int j = 0; j < 4; j++) {
                     int i = y * w + x + (j & 1) + (j >> 1) * w;
                     if (!(b[i] & 4)) {
@@ -1515,8 +1657,13 @@ static u8 *coupe(u32 s, Mod *m)
                         pl[n++] = i;
                     }
                 }
-        }
-    if (n < 6) return 0;
+            }
+    }
+    u8 *cp = 0;
+    if (n < 6 || !(cp = calloc(1, taille))) {
+        free(pl);
+        return;
+    }
     for (int k = 0; k < n; k++) {
         int x = pl[k] % w, y = pl[k] / w;
         for (int j = -1; j < 2; j++)
@@ -1530,18 +1677,47 @@ static u8 *coupe(u32 s, Mod *m)
                 }
             }
     }
-    m->cp = calloc(1, w * h);
-    if (!m->cp) return 0;
     for (int k = 0; k < n; k++) {
         int x = pl[k] % w, y = pl[k] / w;
         for (int j = -2; j < 3; j++)
             for (int i = -2; i < 3; i++) {
                 int X = x + i, Y = y + j;
-                if (X >= 0 && Y >= 0 && X < w && Y < h && !(b[Y * w + X] & 1)) m->cp[Y * w + X] = 1;
+                if (X >= 0 && Y >= 0 && X < w && Y < h && !(b[Y * w + X] & 1)) cp[Y * w + X] = 1;
             }
     }
+    free(pl);
+    m->cp = cp;
     m->nc = n;
-    return m->cp;
+}
+static void coupe_tout(void)
+{
+    if (cm_n) par(coupe_f, cm_n);
+    cm_n = jo_n = 0;
+}
+/* sprite of a model: what it covers, kept until coupe_tout when its removed parts are not known yet */
+static u8 *couvert(u32 s, Mod *m, int *vus, int *deux)
+{
+    static u8 b[1024 * 1024];
+    int n = m->w * m->h, garder = !m->nc && !m->jb && cm_n < 256 && m->w <= 1024 && m->h <= 1024 && jo_n + n <= NJO;
+    u8 *o = garder ? jo_t + jo_n : b;
+    *vus = couvre(s, m, o, deux);
+    if (garder) {
+        if (*vus < 0)
+            m->nc = -1;
+        else {
+            m->jb = o;
+            jo_n += n;
+            cm_[cm_n++] = m;
+        }
+    }
+    return o;
+}
+static u8 *coupe(u32 s, Mod *m)
+{
+    int vus, deux;
+    if (!m->nc && !m->jb) couvert(s, m, &vus, &deux);
+    if (m->jb) coupe_tout();
+    return m->nc > 0 ? m->cp : 0;
 }
 extern u32 tr_colle;
 static int onde_;
@@ -1825,46 +2001,13 @@ static void dehors(Vu *v, u32 e)
 #define NREP 8
 static struct {
     GLuint t;
-    V v[24], b[24]; /* four quarters, one per point of the green marker; b: as drawn by the game */
-    Lot l;
     Mod m;
-    /* green marker: 4 pictures there and back, each shown twice; u, u0: place in this series, in this frame and the one before */
-    int vert, n, sens, fois, id;
-    float u, u0;
+    int w, h;        /* its picture, in map pixels */
+    float ox, oy, e; /* its origin in this picture; map pixel, in game pixels */
 } rep_[NREP];
 static int mv_on;
 static HANDLE t_fil;
 static int an_num(u32 s, int max);
-/* the points of the marker go in and out along a diagonal: their place at step u */
-static void rep_place(int k, float u)
-{
-    float d = rep_[k].vert ? u - rep_[k].n : 0;
-    for (int i = 0; i < 24; i++) {
-        int c = i / 6;
-        rep_[k].v[i] = rep_[k].b[i];
-        rep_[k].v[i].x += (c & 1 ? -.6f : .55f) * d;
-        rep_[k].v[i].y += (c & 2 ? -.37f : .36f) * d;
-    }
-}
-static void rep_pas(int k, u32 s, u32 *q)
-{
-    int n = rep_[k].n, suit = rep_[k].vert && rep_[k].id == ca_id - 1;
-    rep_[k].vert = mv_on && t_fil && q[0] == 0xae6b2c && q[1] == 36 && q[2] == 26;
-    rep_[k].id = ca_id;
-    if (!rep_[k].vert) return;
-    int m = an_num(s, 3);
-    float u0 = rep_[k].u;
-    rep_[k].n = m;
-    rep_[k].fois = suit && m == n ? rep_[k].fois + 1 : 0;
-    if (!suit)
-        rep_[k].sens = 0;
-    else if (m != n)
-        rep_[k].sens = m > n ? 1 : -1;
-    if (m == 0 && rep_[k].sens) rep_[k].sens = 1;
-    if (m == 3 && rep_[k].sens) rep_[k].sens = -1;
-    rep_[k].u = m + (rep_[k].fois ? .5f * rep_[k].sens : 0);
-    rep_[k].u0 = suit && fabsf(rep_[k].u - u0) < 1.2f ? u0 : rep_[k].u;
-}
 static int nrep, rep_id = -1;
 static int so_x, so_y; /* mouse of the frame, in game pixels */
 static int anneau(u32 *a, u32 ecx);
@@ -1941,41 +2084,32 @@ static int repere(u32 *a, u32 ecx)
     if (!n) return 1;
     int k = nrep++;
     Mod *m = &rep_[k].m;
+    /* back to the pixels of the map: the middle of each one, two empty pixels around, last line first */
+    int gr = sc >= 1, tw = (gr ? (int)q[1] : w) + 4, th = (gr ? (int)q[2] : h) + 4;
+    static u32 pe[516 * 516];
+    for (int j = 0; j < th; j++)
+        for (int i = 0; i < tw; i++) {
+            int X = i - 2, Y = j - 2;
+            if (gr) {
+                X = (int)floorf(x + (X - (int)q[4] + .5f) * sc) - x0;
+                Y = (int)floorf(y + (Y - (int)q[5] + .5f) * sc) - y0;
+            }
+            pe[(th - 1 - j) * tw + i] = X < 0 || Y < 0 || X >= w || Y >= h ? 0 : im[Y * w + X];
+        }
+    rep_[k].w = tw;
+    rep_[k].h = th;
+    rep_[k].e = gr ? sc : 1;
+    rep_[k].ox = 2 + (gr ? (int)q[4] : x - x0);
+    rep_[k].oy = 2 + (gr ? (int)q[5] : y - y0);
     if (!rep_[k].t) glGenTextures(1, &rep_[k].t);
     pglActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, rep_[k].t);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, im);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, tw, th, 0, GL_RGBA, GL_UNSIGNED_BYTE, pe);
     filtre(0);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    float X0 = (x0 - x) / sc + .5f, Y0 = (y0 - y) / sc + .5f, X1 = (x1 - x) / sc + .5f, Y1 = (y1 - y) / sc + .5f;
-    float cu = -X0 / (X1 - X0), cv = -Y0 / (Y1 - Y0);
-    if (!(cu > 0 && cu < 1)) cu = .5f; /* cut by the edge of the screen */
-    if (!(cv > 0 && cv < 1)) cv = .5f;
-    V *o = rep_[k].v;
-    for (int c = 0; c < 4; c++) {
-        static const u8 co[6] = {0, 1, 2, 1, 3, 2};
-        for (int i = 0; i < 6; i++) {
-            float U = (c & 1) + (co[i] & 1) == 0 ? 0 : (c & 1) + (co[i] & 1) == 2 ? 1 : cu;
-            float W_ = (c >> 1) + (co[i] >> 1) == 0 ? 0 : (c >> 1) + (co[i] >> 1) == 2 ? 1 : cv;
-            V f = {X0 + (X1 - X0) * U, Y0 + (Y1 - Y0) * W_, 100, U, W_};
-            rep_[k].b[c * 6 + i] = f;
-        }
-    }
-    rep_pas(k, s, q);
-    rep_place(k, rep_[k].u);
-    rep_[k].l.tex = rep_[k].t;
-    rep_[k].l.first = 0;
-    rep_[k].l.n = 24;
-    rep_[k].l.dec = 4;
     memset(m, 0, sizeof *m);
     m->w = w;
     m->h = h;
-    m->v = o;
-    m->nv = 24;
-    m->l = &rep_[k].l;
-    m->nl = 1;
     v->m = m;
     v->x = v->xr = x;
     v->y = v->yr = y;
@@ -1999,6 +2133,30 @@ static int rep_suit(Vu *v)
     for (int k = 0; k < nvu; k++)
         if (vu[k].ex && !vu[k].rep && !vu[k].con && fabsf(vu[k].xr - v->xr) < .05f && fabsf(vu[k].yr - v->yr) < .05f) return k;
     return -1;
+}
+/* once the frame is complete: parts of the sprites removed by the game */
+static void coupes(void)
+{
+    coupe_tout();
+    for (int i = 0; i < nvu; i++) {
+        Vu *v = &vu[i];
+        Mod *m = v->m;
+        if (!v->cou) continue;
+        v->cou = 0;
+        if (m->nc <= 0) continue;
+        v->fixe = 0;
+        if (!v->mw && alloue(m->w, m->h, &v->mx, &v->my)) {
+            v->mw = m->w;
+            v->mh = m->h;
+            for (u32 j = 0; j < m->h; j++) memset(occ + (v->my + j) * AT + v->mx, 0, m->w);
+        }
+        if (v->mw)
+            for (u32 j = 0; j < m->h; j++) {
+                u8 *o = occ + (v->my + j + v->me) * AT + v->mx + v->me, *c = m->cp + j * m->w;
+                for (u32 i = 0; i < m->w; i++)
+                    if (c[i]) o[i] = 255;
+            }
+    }
 }
 static int pa_sans_repere(u32 *a);
 static u32 __cdecl colle(u32 *a, u32 ecx)
@@ -2130,7 +2288,11 @@ static u32 __cdecl colle(u32 *a, u32 ecx)
                 }
             }
             u8 *im_ = 0;
-            int et = m->piece || por ? 0 : immerge(s, m, &im_);
+            int et = 0, vus = 0, deux = 0;
+            if (!m->piece && !por) {
+                u8 *b = couvert(s, m, &vus, &deux);
+                et = !vus ? -1 : vus > 0 && deux ? immerge(b, m, &im_) : 0;
+            }
             if (bon && et < 0) {
                 cs(0x42fee0, self, (u32)&out);
                 return 1;
@@ -2154,21 +2316,7 @@ static u32 __cdecl colle(u32 *a, u32 ecx)
                             }
                     }
             }
-            u8 *cp_ = bon && !m->piece && !por ? coupe(s, m) : 0;
-            if (cp_) {
-                v->fixe = 0;
-                if (!v->mw && alloue(m->w, m->h, &v->mx, &v->my)) {
-                    v->mw = m->w;
-                    v->mh = m->h;
-                    for (u32 j = 0; j < m->h; j++) memset(occ + (v->my + j) * AT + v->mx, 0, m->w);
-                }
-                if (v->mw)
-                    for (u32 j = 0; j < m->h; j++) {
-                        u8 *o = occ + (v->my + j + v->me) * AT + v->mx + v->me;
-                        for (u32 i = 0; i < m->w; i++)
-                            if (cp_[j * m->w + i]) o[i] = 255;
-                    }
-            }
+            v->cou = !m->piece && !por;
             if (bon) {
                 v->demi = demi;
                 v->cle = a[0] == 0x93daa7 ? a[pi_m ? 65 : 14] : 0;
@@ -3778,6 +3926,10 @@ static int glinit(void)
     GLF(X)
 #undef X
     L("GL %s / %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
+    pFence = (void *)wglGetProcAddress("glFenceSync");
+    pAttend = (void *)wglGetProcAddress("glClientWaitSync");
+    pOteFence = (void *)wglGetProcAddress("glDeleteSync");
+    if (!pAttend || !pOteFence) pFence = 0;
     BOOL(WINAPI * si)(int) = (void *)wglGetProcAddress("wglSwapIntervalEXT");
     if (si) si(1);
     prog = mkprog(VS, FS);
@@ -3897,6 +4049,9 @@ static void fl_(GLuint p, int v)
     pglUseProgram(p);
     pglUniform1i(pglGetUniformLocation(p, "fl"), v);
 }
+static GLuint fe_pr, fe_pl;
+static int fe_non;
+static void fe_init(void);
 /* filter setting changed */
 static void filtres(void)
 {
@@ -3919,6 +4074,9 @@ static void filtres(void)
     fl_(peau, op_f2);
     fl_(pui, op_f2);
     fl_(ptet, op_f3);
+    if (!fe_pr) fe_init();
+    fl_(fe_pr, op_f3);
+    fl_(fe_pl, op_ft == 3 ? 4 : op_ft);
     fl_(prog, op_ft == 3 ? 4 : op_ft);
 }
 static void attr(void)
@@ -3932,7 +4090,10 @@ static void attr(void)
 /* rt_on: drawing an in-between view, 1 for a rotating room, 2 when only the characters move; rt_R turns the orientation of the current
  * frame into the wanted one (no perspective: exact computation) */
 static int rt_on;
+#define NSUB 12
+static int sb_n;
 static float rt_a; /* progress of the in-between view */
+static int rt_mel_; /* the meshes of this view are blended: to be sent */
 static void an_vue(void);
 static float rt_R[9];
 static void rt_mat(Mod *m, int on)
@@ -3965,6 +4126,7 @@ static void lots(Mod *m, int o, int demi)
     glEnable(GL_STENCIL_TEST);
     glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
     glStencilFunc(GL_ALWAYS, 0, 255);
+    int fondu = -1, dos = -1, mode = -1; /* current state: only changes are sent, each call is slow from a 32-bit program */
     if (demi) { /* submerged: depth first, then a single layer blended with the water */
         glColorMask(0, 0, 0, 0);
         glDisable(GL_BLEND);
@@ -3983,31 +4145,20 @@ static void lots(Mod *m, int o, int demi)
     for (int j = 0; j < m->nl; j++) {
         Lot *l = &m->l[j];
         if (!l->n) continue;
-        if (l->dec) {
-            glDisable(GL_BLEND);
-            glDisable(GL_CULL_FACE);
-            if (l->dec >= 2) glDepthFunc(GL_ALWAYS);
-            if (l->dec == 3) glDepthMask(0);
-            glBindTexture(GL_TEXTURE_2D, l->tex);
-            pglUniform1i(uMode, l->dec == 4 ? 4 : 0);
-        } else if (l->tex) {
-            if (demi)
-                glEnable(GL_BLEND);
-            else
-                glDisable(GL_BLEND);
-            glEnable(GL_CULL_FACE);
-            glBindTexture(GL_TEXTURE_2D, l->tex);
-            pglUniform1i(uMode, 0);
-        } else {
-            glEnable(GL_BLEND);
-            glDisable(GL_CULL_FACE);
-            pglUniform1i(uMode, 1);
+        int ombre = !l->dec && !l->tex, f = ombre || (!l->dec && demi), c = !l->dec && l->tex, mo = l->dec == 4 ? 4 : ombre;
+        if (f != fondu) (fondu = f) ? glEnable(GL_BLEND) : glDisable(GL_BLEND);
+        if (c != dos) (dos = c) ? glEnable(GL_CULL_FACE) : glDisable(GL_CULL_FACE);
+        if (mo != mode) pglUniform1i(uMode, mode = mo);
+        if (l->dec >= 2) glDepthFunc(GL_ALWAYS);
+        if (l->dec == 3) glDepthMask(0);
+        if (ombre)
             glStencilFunc(GL_NOTEQUAL, 1, 255);
-        }
+        else
+            glBindTexture(GL_TEXTURE_2D, l->tex);
         if (rt && l->dec == 3) rt_mat(m, 0);
         glDrawArrays(GL_TRIANGLES, o + l->first, l->n);
         if (rt && l->dec == 3) rt_mat(m, 1);
-        glStencilFunc(GL_ALWAYS, 0, 255);
+        if (ombre) glStencilFunc(GL_ALWAYS, 0, 255);
         if (l->dec >= 2) glDepthFunc(GL_LESS);
         if (l->dec == 3) glDepthMask(1);
     }
@@ -4285,6 +4436,15 @@ static void cib_place(float *b, float x, float y, int base, Vu *v)
     c_l[la].v = v;
     cib_grille(x, y);
 }
+static void cib_ouvre(int grilles, float p, float gx, float gy)
+{
+    if (!grilles)
+        cib_debut(p, gx, gy);
+    else {
+        cib_debut(p, -p, -p);
+        cib_grille(gx, gy);
+    }
+}
 static void contour4k(Vu *v, int o);
 static void cadre(Vu *v)
 {
@@ -4296,6 +4456,7 @@ static void cadre(Vu *v)
     glEnable(GL_SCISSOR_TEST);
     glScissor(x0, c_h - y1, x1 - x0, y1 - y0);
 }
+static int sc_of[251]; /* first vertex of each model of the scene */
 static void calques(int base, int cur)
 {
     static u32 *rg;
@@ -4356,7 +4517,7 @@ static void calques(int base, int cur)
         envoi(e[0], e[1], w, h, GL_RGBA, GL_UNSIGNED_BYTE, 4, rg);
         glDrawArrays(GL_TRIANGLE_STRIP, base, 4);
         glDisable(GL_SCISSOR_TEST);
-        int o = 0, on = 0;
+        int on = 0;
         for (int i = 0; i < nvu; i++) {
             if (vu[i].ly == k) {
                 if (!on++) {
@@ -4368,19 +4529,18 @@ static void calques(int base, int cur)
                 Vu *v = &vu[i];
                 if (k == 7) cadre(v);
                 if (v->con)
-                    contour4k(v, o);
+                    contour4k(v, sc_of[i]);
                 else
-                    lots(v->m, o, v->demi);
+                    lots(v->m, sc_of[i], v->demi);
                 if (k == 7) glDisable(GL_SCISSOR_TEST);
             }
-            o += vu[i].m->nv;
         }
         if (on) cib_fin(base, X, vh - Y - LY, LX, LY);
     }
     glViewport(0, 0, vw, vh);
 }
 /* point of the mask for the origin of the model: masks stay at the game's rounded position; the scenery does not follow the character */
-static void uni_m(Vu *v, GLint l)
+static void masque_place(Vu *v, float *X, float *Y)
 {
     float x = v->mdx - v->sx + v->me, y = v->mdy - v->sy + v->me;
     if (v->con)
@@ -4388,9 +4548,16 @@ static void uni_m(Vu *v, GLint l)
     else
         x += (int)v->m->ox, y += (int)v->m->oy;
     if (v->fixe) x += v->gx / v->s, y += v->gy / v->s;
+    *X = x;
+    *Y = y;
+}
+static void uni_m(Vu *v, GLint l)
+{
+    float x, y;
+    masque_place(v, &x, &y);
     pglUniform4f(l, W, H, x, y);
 }
-/* libre: 1 nothing hides the model, 2 what hides it is applied when it is placed on the picture */
+/* libre: 1 nothing hides the model, 2 what hides it is applied when it is placed on the picture, 3 the same but for its own mask */
 static void uni_(Vu *v, int i, int libre)
 {
     pglUniform4f(uT, v->x - v->sx * v->s, v->y - v->sy * v->s, v->s, (float)i + 2.f);
@@ -4401,6 +4568,484 @@ static void uni_(Vu *v, int i, int libre)
     else
         pglUniform4f(uO, v->ox_, v->oy_, v->bw, v->bh);
     pglUniform4f(uB, v->bx, v->by, 0, 0);
+}
+/* sheet of characters: each one is drawn in its own cell, then placed. With points larger than the game's pixels, its picture does not
+ * depend on its place, since its grid moves with it: drawn once per game frame, an in-between view only places the same pictures again.
+ * With finer points, it is drawn again when it moves or when its pose changes. Characters are drawn together, in a few calls: each call is slow from a 32-bit program */
+static struct {
+    int on, x, y, w, h, lot; /* cell in the sheet; lot: drawn with the others */
+    int mob;                 /* moves or changes pose: drawn again in the in-between views */
+    float kx, ky, rx, ry, gx, gy, p; /* corner of the cell from the origin of the character, in points; the same before rounding;
+                                        common grid, when points are as fine as the game's pixels */
+} fe_c[250];
+static GLuint fe_t, fe_vb;
+static GLint fe_uS, fe_uF;
+static int fe_w, fe_h, fe_u; /* size of the sheet, height used */
+static float fe_b;           /* share of the old pose in this view */
+static int fe_part;          /* only those that move are drawn again */
+static int fe_re;            /* sheet drawn again in the in-between views */
+#define FPA 8                /* opaque parts and shadows take turns, in the order of each character */
+static int fe_n[FPA], fe_o[250][FPA];
+static float *fe_d;
+static int mv_a(int i);
+static float fe_cale(float x, float r, float g, float p) { return (g + floorf((x + r * p - g) / p) * p - x) / p; }
+static V *mv_v(int i, float *sx, float *sy);
+/* cells of the frame; of: place of each model in the buffer of the others. Returns the size of that buffer */
+static int fe_place(int *of)
+{
+    int TW = W + 4, TH = H + 4, X = 2, Y = 2, L_ = 0, tot = 0;
+    if (rt_on == 2)
+        for (int i = 0; i < nvu; i++)
+            if (fe_c[i].on && fe_c[i].p <= 1.01f) {
+                fe_c[i].kx = fe_cale(vu[i].x, fe_c[i].rx, fe_c[i].gx, fe_c[i].p);
+                fe_c[i].ky = fe_cale(vu[i].y, fe_c[i].ry, fe_c[i].gy, fe_c[i].p);
+            }
+    for (int i = 0; i < nvu && rt_on != 2; i++) {
+        Vu *v = &vu[i];
+        Mod *m = v->m;
+        fe_c[i].on = fe_c[i].lot = 0;
+        if (v->ly >= 0 || !(v->s > 0 && v->s < 64) || m->piece || v->on || v->rep || v->cw < W || v->ch < H) continue;
+        float p = pas3(v->s, 1), k = v->s / p, ma = 4 * k, rx = -(int)m->ox * k - ma - 1, ry = -(int)m->oy * k - ma - 1;
+        int w = (int)ceilf((int)m->w * k + 2 * ma) + 4, h = (int)ceilf((int)m->h * k + 2 * ma) + 4;
+        if (w > TW - 8) continue;
+        if (X + w + 3 > TW) {
+            X = 2;
+            Y += L_ + 3;
+            L_ = 0;
+        }
+        if (Y + h + 3 > TH) continue;
+        fe_c[i].on = 1;
+        fe_c[i].x = X;
+        fe_c[i].y = Y;
+        fe_c[i].rx = rx;
+        fe_c[i].ry = ry;
+        if (p > 1.01f) {
+            fe_c[i].kx = floorf(rx);
+            fe_c[i].ky = floorf(ry);
+        } else {
+            int cale = mapok && mzo != 1.f && fabsf(v->s - mzo) < .01f;
+            fe_c[i].gx = cale ? phase(-(msx + mox) * mzo, p) : 0;
+            fe_c[i].gy = cale ? phase(-(msy + moy) * mzo, p) : 0;
+            fe_c[i].kx = fe_cale(v->x, rx, fe_c[i].gx, p);
+            fe_c[i].ky = fe_cale(v->y, ry, fe_c[i].gy, p);
+        }
+        fe_c[i].w = w;
+        fe_c[i].h = h;
+        fe_c[i].p = p;
+        X += w + 3;
+        if (h > L_) L_ = h;
+        int a = 0, ens = !v->con && !v->demi && nt_t && !fe_non;
+        for (int j = 0; j < m->nl && ens; j++) {
+            Lot *l = &m->l[j];
+            if (!l->n) continue;
+            if ((a & 1) != !l->tex) a++;
+            if (a >= FPA || l->dec || (l->tex && (l->tex >= 65536 || !nt_[l->tex].c))) ens = 0;
+        }
+        fe_c[i].lot = ens;
+    }
+    if (rt_on != 2) fe_u = Y + L_ + 3;
+    for (int i = 0; i < nvu; i++) {
+        of[i] = tot;
+        if (!fe_c[i].lot) tot += vu[i].m->nv;
+    }
+    return tot;
+}
+/* vertices of a character: place in the sheet, then place in the texture, layer and size */
+__attribute__((target("sse2,fpmath=sse"), force_align_arg_pointer, noinline)) static void fe_f(int i)
+{
+    if (!fe_c[i].on || !fe_c[i].lot || (fe_part && !fe_c[i].mob)) return;
+    Vu *v = &vu[i];
+    Mod *m = v->m;
+    int o[FPA], a = 0, m_ = mv_a(i);
+    for (int j = 0; j < FPA; j++) o[j] = fe_o[i][j];
+    float p = fe_c[i].p, k = v->s / p, ax_ = 2.f / (W + 4), ay_ = -2.f / fe_u, dx = 0, dy = 0,
+          bx = ((v->sx + .5f) * -k - fe_c[i].kx + fe_c[i].x) * ax_ - 1, by = ((v->sy + .5f) * -k - fe_c[i].ky + fe_c[i].y) * ay_ + 1,
+          bz = (i + 2.f) / 256 * -2 + 1, kz = 1 / 65536.f / 256;
+    V *av = m_ >= 0 && fe_b > 0 ? mv_v(i, &dx, &dy) : 0;
+    ax_ *= k;
+    ay_ *= k;
+    for (int j = 0; j < m->nl; j++) {
+        Lot *l = &m->l[j];
+        if (!l->n) continue;
+        if ((a & 1) != !l->tex) a++;
+        float *d = fe_d + 8 * o[a], c = 0, w = 1, h = 1;
+        if (l->tex) {
+            c = nt_[l->tex].c - 1;
+            w = nt_[l->tex].w;
+            h = nt_[l->tex].h;
+        }
+        V *q = m->v + l->first, *e = av ? av + l->first : 0;
+        for (int n = 0; n < l->n; n++, q++, d += 8) {
+            float x = q->x, y = q->y, z = q->z;
+            if (e) {
+                x += (e[n].x - x + dx) * fe_b;
+                y += (e[n].y - y + dy) * fe_b;
+                z += (e[n].z - z) * fe_b;
+            }
+            d[0] = x * ax_ + bx;
+            d[1] = y * ay_ + by;
+            d[2] = z * kz + bz;
+            d[3] = c;
+            d[4] = q->u * w;
+            d[5] = q->v * h;
+            d[6] = w;
+            d[7] = h;
+        }
+        o[a] += l->n;
+    }
+}
+static GLuint fe_vg, fe_vl;
+static GLint fe_uM;
+#define FES 5 /* places in turn: views still being drawn */
+#define FEN 200000
+static u8 *fe_vp;
+static int fe_k;
+static void vb_attr(void);
+static void fe_ensemble(void)
+{
+    int n = 0, on = 0;
+    memset(fe_n, 0, sizeof fe_n);
+    for (int i = 0; i < nvu; i++) {
+        if (!fe_c[i].on || !fe_c[i].lot || (fe_part && !fe_c[i].mob)) continue;
+        Mod *m = vu[i].m;
+        int a = 0;
+        on++;
+        memset(fe_o[i], 0, sizeof fe_o[i]);
+        for (int j = 0; j < m->nl; j++) {
+            if (!m->l[j].n) continue;
+            if ((a & 1) != !m->l[j].tex) a++;
+            fe_o[i][a] += m->l[j].n;
+        }
+    }
+    if (!on) return;
+    for (int a = 0; a < FPA; a++)
+        for (int i = 0; i < nvu; i++)
+            if (fe_c[i].on && fe_c[i].lot && (!fe_part || fe_c[i].mob)) {
+                int q = fe_o[i][a];
+                fe_o[i][a] = n;
+                fe_n[a] += q;
+                n += q;
+            }
+    static u8 *tampon_;
+    int base = 0;
+    if (!fe_vl) {
+        pglGenBuffers(1, &fe_vl);
+        if (pglBufferStorage && pglMapBufferRange) {
+            pglGenBuffers(1, &fe_vg);
+            pglBindBuffer(GL_ARRAY_BUFFER, fe_vg);
+            pglBufferStorage(GL_ARRAY_BUFFER, FES * FEN * 32, 0, 0x2 | 0x40 | 0x80 | 0x200);
+            fe_vp = pglMapBufferRange(GL_ARRAY_BUFFER, 0, FES * FEN * 32, 0x2 | 0x40 | 0x80);
+        }
+    }
+    int direct = fe_vp && n <= FEN;
+    if (direct) {
+        fe_k = (fe_k + 1) % FES;
+        base = fe_k * FEN * 32;
+        fe_d = (float *)(fe_vp + base);
+    } else
+        fe_d = (float *)(tampon_ = realloc(tampon_, n * 32));
+    if (!fe_d) return;
+    par(fe_f, nvu);
+    pglBindBuffer(GL_ARRAY_BUFFER, direct ? fe_vg : fe_vl);
+    if (!direct) pglBufferData(GL_ARRAY_BUFFER, n * 32, fe_d, GL_STREAM_DRAW);
+    for (int i = 0; i < 2; i++) {
+        pglEnableVertexAttribArray(2 + i);
+        pglVertexAttribPointer(2 + i, 4, GL_FLOAT, 0, 32, (void *)(base + i * 16));
+    }
+    pglDisableVertexAttribArray(0);
+    pglDisableVertexAttribArray(1);
+    pglUseProgram(fe_pl);
+    glBindTexture(TCO, nt_t);
+    glEnable(GL_STENCIL_TEST);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+    int f = 0;
+    for (int a = 0; a < FPA; a++) {
+        if (!fe_n[a]) continue;
+        pglUniform1i(fe_uM, a & 1);
+        if (a & 1) {
+            glEnable(GL_BLEND);
+            glDisable(GL_CULL_FACE);
+            glStencilFunc(GL_NOTEQUAL, 1, 255);
+        } else {
+            glDisable(GL_BLEND);
+            glEnable(GL_CULL_FACE);
+            glStencilFunc(GL_ALWAYS, 0, 255);
+        }
+        glDrawArrays(GL_TRIANGLES, f, fe_n[a]);
+        f += fe_n[a];
+    }
+    glDisable(GL_STENCIL_TEST);
+    for (int i = 0; i < 2; i++) pglDisableVertexAttribArray(2 + i);
+    vb_attr();
+}
+static void fe_dessine(int *of)
+{
+    int TW = W + 4, TH = H + 4, nb = 0, seuls = 0;
+    fe_part = rt_on == 2;
+    for (int i = 0; i < nvu; i++) {
+        if (!fe_c[i].on || (fe_part && !fe_c[i].mob)) continue;
+        nb++;
+        seuls += !fe_c[i].lot;
+    }
+    if (!nb) return;
+    int w_ = vw, h_ = vh, f = fbo, f1 = fb1;
+    vw = TW;
+    vh = TH;
+    mkfbo(2, op_rendu > 100 ? MSC : 0);
+    vw = w_;
+    vh = h_;
+    pglBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glViewport(0, 0, TW, fe_u);
+    c_w = TW;
+    c_h = fe_u;
+    cib_vide();
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glFrontFace(GL_CCW);
+    glCullFace(GL_BACK);
+    pglBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    fe_ensemble();
+    if (seuls) {
+        pglUseProgram(prog);
+        glEnable(GL_SCISSOR_TEST);
+        for (int i = 0; i < nvu; i++) {
+            if (!fe_c[i].on || fe_c[i].lot || (fe_part && !fe_c[i].mob)) continue;
+            Vu *v = &vu[i];
+            float p = fe_c[i].p;
+            glScissor(fe_c[i].x, fe_u - fe_c[i].y - fe_c[i].h, fe_c[i].w, fe_c[i].h);
+            pglUniform4f(uG, v->x + (fe_c[i].kx - fe_c[i].x) * p, v->y + (fe_c[i].ky - fe_c[i].y) * p, TW * p, fe_u * p);
+            uni_(v, i, v->demi ? 3 : 2);
+            if (v->con)
+                contour4k(v, of[i]);
+            else
+                lots(v->m, of[i], v->demi);
+        }
+        glDisable(GL_SCISSOR_TEST);
+    }
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_BLEND);
+    pglBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+    pglBindFramebuffer(GL_DRAW_FRAMEBUFFER, fb1);
+    pglBlitFramebuffer(0, 0, TW, fe_u, 0, 0, TW, fe_u, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    pglBindFramebuffer(GL_FRAMEBUFFER, fb1);
+    if (!fe_t) {
+        glGenTextures(1, &fe_t);
+        fe_w = 0;
+    }
+    glBindTexture(GL_TEXTURE_2D, fe_t);
+    if (fe_w != TW || fe_h != TH) {
+        fe_w = TW;
+        fe_h = TH;
+        filtre(0);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, TW, TH, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0);
+    }
+    if (!fe_part)
+        glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, TW, fe_u);
+    else
+        for (int i = 0; i < nvu; i++)
+            if (fe_c[i].on && fe_c[i].mob) {
+                int x = fe_c[i].x, y = fe_u - fe_c[i].y - fe_c[i].h;
+                glCopyTexSubImage2D(GL_TEXTURE_2D, 0, x, y, x, y, fe_c[i].w, fe_c[i].h);
+            }
+    fbo = f;
+    fb1 = f1;
+    pglBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glViewport(0, 0, vw, vh);
+}
+/* s with every x replaced by y */
+static char *remplace(const char *s, const char *x, const char *y)
+{
+    int n = 0;
+    for (const char *p = s; (p = strstr(p, x)); p++) n++;
+    char *r = malloc(strlen(s) + n * strlen(y) + 1), *o = r;
+    for (const char *p; (p = strstr(s, x)); s = p + strlen(x)) {
+        memcpy(o, s, p - s);
+        o += p - s;
+        o += sprintf(o, "%s", y);
+    }
+    strcpy(o, s);
+    return r;
+}
+static void fe_init(void)
+{
+    fe_pr = mkprog(
+        "#version 130\nin vec4 a0,a1,a2,a3,a4,a5;uniform vec4 S;flat out vec4 D,V,M,O,B;void main(){D=a1;V=a2;M=a3;O=a4;B=a5;"
+        "gl_Position=vec4(a0.x/S.x*2.-1.,1.-a0.y/S.y*2.,0.,1.);}",
+        "#version 130\nflat in vec4 D,V,M,O,B;uniform sampler2D tx;uniform sampler2D oc;uniform vec4 S;uniform vec4 T;out vec4 c;\n" TXB LIB
+        "void main(){vec2 k=T.xy/S.xy,e=vec2(gl_FragCoord.x,S.y-gl_FragCoord.y)*k;if(M.z>0.){vec2 "
+        "s=(e-V.xy)/V.z+B.zw;if(texelFetch(oc,ivec2(clamp(floor(s),vec2(0),M.zw-1.)+M.xy),0).r>.75)discard;}if(O.z>0.&&texelFetch(oc,"
+        "ivec2(clamp(floor(e)-B.xy,vec2(0),O.zw-1.)+O.xy),0).r>.5)discard;vec2 "
+        "p=(e-D.xy)/D.z;p.y=T.z-p.y;c=F(tx,p,textureSize(tx,0),vec2(k.x/D.z,0.),vec2(0.,k.y/D.z));if(c.a+c.r+c.g+c.b<.004)discard;}");
+    fe_uS = pglGetUniformLocation(fe_pr, "S");
+    fe_uF = pglGetUniformLocation(fe_pr, "T");
+    pglUseProgram(fe_pr);
+    pglUniform1i(pglGetUniformLocation(fe_pr, "tx"), 0);
+    pglUniform1i(pglGetUniformLocation(fe_pr, "oc"), 1);
+    pglGenBuffers(1, &fe_vb);
+    /* the filters read an ordinary texture: same source, for a layer */
+    char *f = remplace("#version 130\nin vec2 uv;flat in vec3 Q;uniform sampler2D tx;uniform int om;out vec4 c;\n"
+                       "vec4 TX(sampler2D s,ivec2 i,ivec2 z){return texelFetch(s,ivec3(clamp(i,ivec2(0),z-1),int(Q.x)),0);}\n" LIB
+                       "void main(){c=om==1?vec4(0,0,0,.52):vec4(F(tx,uv,ivec2(Q.yz),dFdx(uv),dFdy(uv)).rgb,1);}",
+                       "sampler2D ", "sampler2DArray ");
+    fe_pl = mkprog("#version 130\nin vec4 a0,a1;out vec2 uv;flat out vec3 Q;void main(){uv=a1.xy;Q=vec3(a0.w,a1.zw);"
+                   "gl_Position=vec4(a0.xyz,1.);}",
+                   f);
+    free(f);
+    fe_uM = pglGetUniformLocation(fe_pl, "om");
+    pglUseProgram(fe_pl);
+    pglUniform1i(pglGetUniformLocation(fe_pl, "tx"), 0);
+    GLint bon = 0;
+    pglGetProgramiv(fe_pl, GL_LINK_STATUS, &bon);
+    fe_non = !bon;
+}
+static void masque_place(Vu *v, float *x, float *y);
+static GLuint vb_n; /* buffer the models come from */
+/* characters a..b-1 of the sheet, placed in this order */
+#define FEQ 60000
+static u8 *fe_qp;
+static int fe_qk, fe_qn;
+static void fe_pose(int a, int b)
+{
+    static float t[250 * 6][24];
+    int n = 0;
+    float k = (float)vw / W, l = (float)vh / H;
+    for (int i = a; i < b; i++) {
+        if (!fe_c[i].on) continue;
+        Vu *v = &vu[i];
+        float p = fe_c[i].p, x = v->x + fe_c[i].kx * p, y = v->y + fe_c[i].ky * p, x0 = floorf(x * k), y0 = floorf(y * l),
+              x1 = ceilf((x + fe_c[i].w * p) * k), y1 = ceilf((y + fe_c[i].h * p) * l), mx, my;
+        if (x1 <= 0 || y1 <= 0 || x0 >= vw || y0 >= vh) continue;
+        masque_place(v, &mx, &my);
+        if (p <= 1.01f) { /* one point per pixel: its place on the common grid, no more blur than in the game frame */
+            x = fe_c[i].gx + floorf((x - fe_c[i].gx) / p + .5f) * p;
+            y = fe_c[i].gy + floorf((y - fe_c[i].gy) / p + .5f) * p;
+        }
+        float q[24] = {0, 0, 0, 0, x - fe_c[i].x * p, y - fe_c[i].y * p, p, 0, v->x - v->sx * v->s, v->y - v->sy * v->s, v->s, 0,
+                       v->mx, v->my, v->demi ? 0 : v->mw, v->mh, v->ox_, v->oy_, v->bw, v->bh, v->bx, v->by, mx, my};
+        for (int j = 0; j < 6; j++) {
+            q[0] = j == 1 || j == 2 || j == 4 ? x1 : x0;
+            q[1] = j == 2 || j == 4 || j == 5 ? y1 : y0;
+            memcpy(t[n++], q, sizeof q);
+        }
+    }
+    if (!n) return;
+    int base = 0;
+    pglBindBuffer(GL_ARRAY_BUFFER, fe_vb);
+    if (!fe_qp && !fe_qn) {
+        fe_qn = 1;
+        if (pglBufferStorage && pglMapBufferRange) {
+            pglBufferStorage(GL_ARRAY_BUFFER, FEQ * 96, 0, 0x2 | 0x40 | 0x80 | 0x200);
+            fe_qp = pglMapBufferRange(GL_ARRAY_BUFFER, 0, FEQ * 96, 0x2 | 0x40 | 0x80);
+            if (!fe_qp) {
+                pglGenBuffers(1, &fe_vb);
+                pglBindBuffer(GL_ARRAY_BUFFER, fe_vb);
+            }
+        }
+    }
+    if (fe_qp) {
+        if (fe_qk + n > FEQ) { /* start again from the beginning: what is there must have been drawn */
+            glFinish();
+            fe_qk = 0;
+        }
+        base = fe_qk * 96;
+        fe_qk += n;
+        memcpy(fe_qp + base, t, n * 96);
+    } else
+        pglBufferData(GL_ARRAY_BUFFER, n * 96, t, GL_STREAM_DRAW);
+    for (int i = 0; i < 6; i++) {
+        pglEnableVertexAttribArray(2 + i);
+        pglVertexAttribPointer(2 + i, 4, GL_FLOAT, 0, 96, (void *)(base + i * 16));
+    }
+    pglDisableVertexAttribArray(0);
+    pglDisableVertexAttribArray(1);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    pglUseProgram(fe_pr);
+    pglUniform4f(fe_uS, vw, vh, 0, 0);
+    pglUniform4f(fe_uF, W, H, fe_u, 0);
+    glBindTexture(GL_TEXTURE_2D, fe_t);
+    glDrawArrays(GL_TRIANGLES, 0, n);
+    for (int i = 0; i < 6; i++) pglDisableVertexAttribArray(2 + i);
+    vb_attr();
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDisable(GL_BLEND);
+}
+/* models of the frame: written straight into memory shared with the card. Several places in turn, an earlier drawing may still read one */
+#define VBP 5000000
+#define VBK 5
+#define REPV 512
+static u8 *vb_p;
+static int vb_k, vb_non, vb_o;
+static GLuint vb_g;
+static void vb_attr(void)
+{
+    pglBindBuffer(GL_ARRAY_BUFFER, vb_n);
+    pglEnableVertexAttribArray(0);
+    pglEnableVertexAttribArray(1);
+    pglVertexAttribPointer(0, 3, GL_FLOAT, 0, 20, (void *)vb_o);
+    pglVertexAttribPointer(1, 2, GL_FLOAT, 0, 20, (void *)(vb_o + 12));
+}
+static void vb_oubli(void)
+{
+    vb_p = 0;
+    vb_g = vb_n = fe_t = fe_pr = fe_vb = fe_pl = fe_vg = fe_vl = 0;
+    fe_vp = fe_qp = 0;
+    fe_qk = fe_qn = 0;
+    nt_oubli(1);
+    vb_non = 0;
+}
+/* of: first vertex of each model; q: the full-screen square, after the models. seuls: in-between view number seuls, only what changes */
+static void vb_envoi(int *of, int tot, V *q, int seuls)
+{
+    if (seuls) {
+        vb_attr();
+        int k = tot + 4 + seuls * REPV, f = k + REPV; /* each view has its place: the card may still be drawing the previous one */
+        for (int i = 0; i < nvu; i++)
+            if (vu[i].rep && k + vu[i].m->nv <= f) {
+                int n = vu[i].m->nv * sizeof(V);
+                of[i] = k;
+                k += vu[i].m->nv;
+                if (vb_n == vb_g)
+                    memcpy(vb_p + vb_o + of[i] * sizeof(V), vu[i].m->v, n);
+                else
+                    pglBufferSubData(GL_ARRAY_BUFFER, of[i] * sizeof(V), n, vu[i].m->v);
+            }
+        return;
+    }
+    int n = (tot + 4 + 16 * REPV) * sizeof(V);
+    if (!vb_g && !vb_non) {
+        vb_non = 1;
+        if (pglBufferStorage && pglMapBufferRange) {
+            pglGenBuffers(1, &vb_g);
+            pglBindBuffer(GL_ARRAY_BUFFER, vb_g);
+            pglBufferStorage(GL_ARRAY_BUFFER, VBK * VBP, 0, 0x2 | 0x40 | 0x80 | 0x200);
+            vb_p = pglMapBufferRange(GL_ARRAY_BUFFER, 0, VBK * VBP, 0x2 | 0x40 | 0x80);
+            if (vb_p) vb_non = 0;
+        }
+    }
+    u8 *d;
+    if (vb_non || n > VBP) {
+        d = calloc(1, n);
+        vb_n = vbo;
+        vb_o = 0;
+    } else {
+        vb_k = (vb_k + 1) % VBK;
+        vb_o = vb_k * VBP;
+        vb_n = vb_g;
+        d = vb_p + vb_o;
+    }
+    for (int i = 0; i < nvu; i++)
+        if (!fe_c[i].lot) memcpy(d + of[i] * sizeof(V), vu[i].m->v, vu[i].m->nv * sizeof(V));
+    memcpy(d + tot * sizeof(V), q, 4 * sizeof(V));
+    if (vb_n == vbo) {
+        pglBindBuffer(GL_ARRAY_BUFFER, vbo);
+        pglBufferData(GL_ARRAY_BUFFER, n, d, GL_STREAM_DRAW);
+        free(d);
+    }
+    vb_attr();
 }
 /* cursor the game redraws directly on screen between two frames: ours is moved, without touching the game's picture */
 static int base_;
@@ -4706,6 +5351,7 @@ static int t_compose(int force)
     if (s->an) {
         ph = (float)((t - t_t0) / t_T);
         ph = s->a_p[0] + (s->a_p[1] - s->a_p[0]) * (ph < 0 ? 0 : ph > 1 ? 1 : ph);
+        ph = fmodf(floorf(ph + 16.001f), 16); /* its pictures as they are: moving the points between two pixels makes them tremble */
     }
     int dx = 0, dy = 0;
     POINT p;
@@ -4972,8 +5618,51 @@ static void on_place(int k)
     glBindTexture(GL_TEXTURE_2D, tocc);
     pglActiveTexture(GL_TEXTURE0);
 }
+/* marker on the ground: its pixels are those of the map, on the grid of the map, with the same filter. base: the full-screen square */
+static void rep_dessine(Vu *v, int base)
+{
+    int k = 0;
+    while (k < NREP && &rep_[k].m != v->m) k++;
+    if (k == NREP) return;
+    float e = rep_[k].e, x = v->x, y = v->y;
+    if (!pi_m) {
+        int g = mapok && fabsf(mzo - e) < .01f;
+        float gx = g ? -(msx + mox) * mzo : e == 1 ? 0 : v->xr, gy = g ? -(msy + moy) * mzo : e == 1 ? 0 : v->yr;
+        x = gx + floorf((x - gx) / e + .5f) * e;
+        y = gy + floorf((y - gy) / e + .5f) * e;
+    }
+    x -= rep_[k].ox * e;
+    y -= rep_[k].oy * e;
+    float K = (float)vw / W, l = (float)vh / H;
+    int x0 = (int)floorf(x * K), y0 = (int)floorf(y * l), x1 = (int)ceilf((x + rep_[k].w * e) * K), y1 = (int)ceilf((y + rep_[k].h * e) * l);
+    x0 = max(x0, 0);
+    y0 = max(y0, 0);
+    x1 = min(x1, vw);
+    y1 = min(y1, vh);
+    if (x1 <= x0 || y1 <= y0) return;
+    glViewport(0, 0, vw, vh);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(x0, vh - y1, x1 - x0, y1 - y0);
+    fl_(ptet, op_f2);
+    pglUniform4f(cS, W, H, rep_[k].w, rep_[k].h);
+    pglUniform3f(cD, x, y, e);
+    pglUniform4f(cM, 0, 0, 0, 0);
+    pglUniform4f(cO, v->ox_, v->oy_, v->bw, v->bh);
+    pglUniform4f(cB, v->bx, v->by, 0, 0);
+    glBindTexture(GL_TEXTURE_2D, rep_[k].t);
+    glDrawArrays(GL_TRIANGLE_STRIP, base, 4);
+    fl_(ptet, op_f3);
+    glDisable(GL_SCISSOR_TEST);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDisable(GL_BLEND);
+}
 static void scene_(void)
 {
+    if (!rt_on) coupes();
     if (!rt_on)
         for (int i = 0; i < nvu; i++)
             if (vu[i].rep) {
@@ -5022,7 +5711,8 @@ static void scene_(void)
         envoi(0, 0, W, H, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, 2, mapvue);
         pglActiveTexture(GL_TEXTURE2);
         glBindTexture(GL_TEXTURE_2D, tmap);
-        envoi(0, 0, msw, msh, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, 2, mapsrc);
+        if (sol_neuf) envoi(0, 0, msw, msh, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, 2, mapsrc);
+        sol_neuf = 0;
         pglActiveTexture(GL_TEXTURE0);
         pglUseProgram(pmap);
         pglUniform4f(uMS, W, H, msw, msh);
@@ -5063,11 +5753,10 @@ static void scene_(void)
     if (!rt_on && !an_fait) an_fond();
 modeles:
     if (nvu) {
-        int tot = 0;
+        int tot;
         for (int i = 0; i < nvu; i++) {
             Vu *v = &vu[i];
             int nc = 0;
-            tot += v->m->nv;
             if (rt_on) continue;
             for (int y = 0; y < v->bh; y++) {
                 u16 *f = front + (v->by + y) * W + v->bx, *a = v->av + y * v->bw;
@@ -5094,21 +5783,13 @@ modeles:
         glBindTexture(GL_TEXTURE_2D, tocc);
         if (!rt_on) envoi(0, 0, AT, ay + ah > AH ? AH : ay + ah, GL_RED, GL_UNSIGNED_BYTE, 1, occ);
         pglActiveTexture(GL_TEXTURE0);
-        V *all = malloc((tot + 4) * sizeof(V));
-        int o = 0;
-        for (int i = 0; i < nvu; i++) {
-            memcpy(all + o, vu[i].m->v, vu[i].m->nv * sizeof(V));
-            o += vu[i].m->nv;
-        }
-        memcpy(all + tot, q, sizeof q);
-        pglBufferData(GL_ARRAY_BUFFER, (tot + 4) * sizeof(V), all, GL_STREAM_DRAW);
-        free(all);
-        attr();
-        o = 0;
+        int *of = sc_of;
+        tot = fe_place(of);
+        vb_envoi(of, tot, q, rt_on == 2 && !rt_mel_ ? 1 + (sb_n + 1) % NSUB : 0);
+        if (rt_on != 2 || fe_re) fe_dessine(of);
         for (int d = 0; d < nvu;) {
             on_place(d);
             if (vu[d].ly >= 0 || !(vu[d].s > 0 && vu[d].s < 64)) {
-                o += vu[d].m->nv;
                 d++;
                 continue;
             } /* one group per scale: the scene, then what the game draws without zoom */
@@ -5118,13 +5799,15 @@ modeles:
             float gx = cale ? phase(-(msx + mox) * mzo, p) : 0, gy = cale ? phase(-(msy + moy) * mzo, p) : 0;
             /* below MAX, the points are visible: each character has its own grid, which moves with it. On a common, still grid its points
              * change at every step, and the eye sees a much finer picture than the setting */
-            int grilles = rd_n() && p > 1.01f;
-            if (grilles) {
-                cib_debut(p, -p, -p);
-                cib_grille(gx, gy);
-            } else
-                cib_debut(p, gx, gy);
-            for (int i = d, q = o; i < f; i++) {
+            int grilles = rd_n() && p > 1.01f, ouvert = 0, pose = d, feuille = 0; /* ouvert: target in use; pose: first character of the
+                                                                                                    sheet to place */
+            for (int i = d; i < f; i++) {
+                ouvert |= vu[i].on && vu[i].ly < 0;
+                feuille |= fe_c[i].on;
+            }
+            if (!feuille) ouvert = 1;
+            if (ouvert) cib_ouvre(grilles, p, gx, gy);
+            for (int i = d; ouvert && i < f; i++) {
                 if (vu[i].on && vu[i].ly < 0) { /* room drawn separately */
                     static int tw, th;
                     if (!tonde) {
@@ -5147,7 +5830,7 @@ modeles:
                     glTexSubImage2D(GL_TEXTURE_2D, 0, AT - 1, AH - 1, 1, 1, GL_RED, GL_UNSIGNED_BYTE, occ + AT * AH - 1);
                     pglActiveTexture(GL_TEXTURE0);
                     uni_(&vu[i], i, 1);
-                    lots(vu[i].m, q, 0);
+                    lots(vu[i].m, of[i], 0);
                     pglBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
                     pglBindFramebuffer(GL_DRAW_FRAMEBUFFER, fonde);
                     pglBlitFramebuffer(0, 0, c_w, c_h, 0, 0, c_w, c_h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
@@ -5155,25 +5838,38 @@ modeles:
                     cib_vide();
                     break;
                 }
-                q += vu[i].m->nv;
             }
             for (; d < f; d++) {
                 Vu *v = &vu[d];
                 Mod *m = v->m;
-                if (v->ly >= 0) {
-                    o += m->nv;
+                if (v->ly >= 0) continue;
+                if (fe_c[d].on) {
+                    if (ouvert) {
+                        cib_fin(tot, 0, 0, vw, vh);
+                        ouvert = 0;
+                        pose = d;
+                    }
                     continue;
+                }
+                if (v->rep) {
+                    if (ouvert)
+                        cib_fin(tot, 0, 0, vw, vh);
+                    else
+                        fe_pose(pose, d);
+                    ouvert = 0;
+                    pose = d + 1;
+                    rep_dessine(v, tot);
+                    continue;
+                }
+                if (!ouvert) {
+                    fe_pose(pose, d);
+                    cib_ouvre(grilles, p, gx, gy);
+                    ouvert = 1;
                 }
                 int cou = v->cw < W || v->ch < H, dm = 0;
                 if (grilles) {
                     float ma = 4 * v->s, b[4] = {v->x - (int)m->ox * v->s - ma, v->y - (int)m->oy * v->s - ma,
                                                  v->x + ((int)m->w - (int)m->ox) * v->s + ma, v->y + ((int)m->h - (int)m->oy) * v->s + ma};
-                    if (v->rep) { /* marker: its mesh gives its place */
-                        b[0] = v->x + m->v[0].x * v->s - ma;
-                        b[1] = v->y + m->v[0].y * v->s - ma;
-                        b[2] = v->x + m->v[m->nv - 2].x * v->s + ma;
-                        b[3] = v->y + m->v[m->nv - 2].y * v->s + ma;
-                    }
                     if (m->piece || v->on || cou) {
                         b[0] = b[1] = 0;
                         b[2] = W;
@@ -5192,27 +5888,28 @@ modeles:
                     glEnable(GL_DEPTH_TEST);
                     glEnable(GL_CULL_FACE);
                 } else if (v->con)
-                    contour4k(v, o);
+                    contour4k(v, of[d]);
                 else
-                    lots(m, o, v->demi);
+                    lots(m, of[d], v->demi);
                 if (cou) glDisable(GL_SCISSOR_TEST);
-                o += m->nv;
             }
-            cib_fin(tot, 0, 0, vw, vh);
+            if (ouvert)
+                cib_fin(tot, 0, 0, vw, vh);
+            else
+                fe_pose(pose, f);
         }
         on_place(nvu);
         base_ = tot;
     } else {
         base_ = 0;
+        pglBindBuffer(GL_ARRAY_BUFFER, vbo);
         pglBufferData(GL_ARRAY_BUFFER, sizeof q, q, GL_STREAM_DRAW);
         attr();
     }
 }
 /* rotating room: after the complete frame (already published, it will be shown last), the in-between views are drawn in the order the other
  * thread needs them. Characters go straight from their old place to the new one */
-#define NSUB 12
-static GLuint sb_t[NSUB], sb_f[NSUB];
-static int sb_n;
+static GLuint sb_t[NSUB], sb_f[NSUB], sb_b;
 /* around the ring: the ground of this view, when a wave distorts it */
 static void an_vue(void)
 {
@@ -5272,7 +5969,7 @@ static void rt_garde(double t)
             p->ex = vu[i].ex;
             memcpy(p->P, vu[i].P, 12);
             p->nv = 0;
-            if (!vu[i].con && navv + m->nv <= 150000) {
+            if (!vu[i].con && (pi_m || !rd_n()) && navv + m->nv <= 150000) { /* otherwise nobody needs the old mesh */
                 p->nv = m->nv;
                 p->nl = m->nl;
                 p->d = navv;
@@ -5301,6 +5998,14 @@ static struct {
     int a; /* position in av_ of the old mesh, -1: not blended */
 } mv_[250];
 static int mv_nb;
+static int mv_a(int i) { return rt_on == 2 ? mv_[i].a : -1; }
+static V *mv_v(int i, float *sx, float *sy) /* old mesh of a character; what its origin moved by */
+{
+    Pos *p = &av_[mv_[i].a];
+    *sx = vu[i].sx - p->sx;
+    *sy = vu[i].sy - p->sy;
+    return avv + p->d;
+}
 static int mv_bouge(double t)
 {
     mv_nb = 0;
@@ -5345,10 +6050,37 @@ static int mv_bouge(double t)
             break;
         }
     }
-    for (int k = 0; k < nrep && rep_id == ca_id; k++)
-        if (rep_[k].vert && rep_[k].u != rep_[k].u0) mv_nb++;
     mv_nb += on_la();
     return mv_nb > 0;
+}
+/* views sent to the card and not finished yet: up to three at a time, each one is given to the display thread when it is done */
+static struct {
+    void *f;
+    int j, k;
+    double t;
+} rq_[3];
+static int rq_n;
+static void rq_rend(Tr *s, int K, double *lat, int attendre)
+{
+    while (rq_n) {
+        if (rq_[0].f) {
+            GLenum e = pAttend(rq_[0].f, 1, attendre ? 50000000ull : 0);
+            if (e == 0x911B && !attendre) return; /* not finished */
+            pOteFence(rq_[0].f);
+        }
+        *lat += .3 * (heure() - rq_[0].t - *lat);
+        EnterCriticalSection(&t_cs);
+        s->kj[s->nk] = rq_[0].j;
+        s->kt[s->nk] = sb_t[rq_[0].k];
+        s->kf[s->nk] = sb_f[rq_[0].k];
+        s->K = K;
+        s->nk++;
+        t_gen++;
+        LeaveCriticalSection(&t_cs);
+        rq_n--;
+        memmove(rq_, rq_ + 1, rq_n * sizeof *rq_);
+        attendre = 0;
+    }
 }
 static void rt_vues(int ti, double t0, int mode)
 {
@@ -5370,12 +6102,17 @@ static void rt_vues(int ti, double t0, int mode)
     double T = t_T;
     int K = (int)(T / t_pas + .5);
     if (K > 10) K = 10;
-    static double couts[2] = {.0015, .0015}, passe;
-    double *co = &couts[mode - 1], cout = *co, deb = heure();
+    static double couts[2] = {.0015, .0015}, lats[2] = {.0015, .0015}, passe;
+    double *co = &couts[mode - 1], *lat = &lats[mode - 1], cout = *co, deb = heure();
+    int faits = 0, der = 0, re = 0;
+    /* with points as fine as the game's pixels, the picture of a character depends on its place on the common grid: a moving one is
+     * drawn again for each view, otherwise it could only jump by whole pixels and would tremble */
+    for (int i = 0; mode == 2 && i < n; i++)
+        re |= fe_c[i].mob = mv_[i].a >= 0 || (fe_c[i].on && fe_c[i].p <= 1.01f && (mv_[i].dx != 0 || mv_[i].dy != 0));
     double budget = T * .4;
     if (mode == 2) { /* only the time the game does not use */
-        budget = (at_ms * .001 + passe) * .65;
-        if (budget > T * .6) budget = T * .6;
+        budget = (at_ms * .001 + passe) * .8;
+        if (budget > T * .7) budget = T * .7;
     }
     double fin = mode == 2 ? deb + budget - cout : t0 + T * .45;
     Tr *s = &tr_[ti];
@@ -5385,12 +6122,14 @@ static void rt_vues(int ti, double t0, int mode)
         if (K > k) K = k;
     }
     for (;;) {
+        rq_rend(s, K, lat, rq_n == 3);
         double t = heure();
         if (t > fin) break;
-        int j = (int)ceil((t + cout - t0) / T * K);
-        if (s->nk && s->kj[s->nk - 1] >= j) j = s->kj[s->nk - 1] + 1;
+        int j = (int)ceil((t + *lat - t0) / T * K);
+        if (der >= j) j = der + 1;
         if (j < 1) j = 1;
-        if (j >= K || s->nk >= NSUB - 2) break;
+        if (j >= K || s->nk + rq_n >= NSUB - 2) break;
+        der = j;
         float a = (float)j / K, A[9];
         for (int i = 0; i < 9; i++) A[i] = av_R[i] + (pi_R[i] - av_R[i]) * a;
         {
@@ -5419,7 +6158,7 @@ static void rt_vues(int ti, double t0, int mode)
             v->x += v->gx = mv_[i].dx * (1 - a);
             v->y += v->gy = mv_[i].dy * (1 - a);
             Mod *m = v->m;
-            if (mv_[i].a < 0 || nmel + m->nv > 150000) continue;
+            if (mv_[i].a < 0 || fe_c[i].lot || nmel + m->nv > 150000) continue; /* lot: blended when it is sent */
             int deja = 0;
             for (int k = 0; k < nm; k++)
                 if (ech[k].m == m) deja = 1;
@@ -5501,32 +6240,48 @@ static void rt_vues(int ti, double t0, int mode)
                     }
                 }
             }
-        int nr = rep_id == ca_id ? nrep : 0;
-        for (int k = 0; k < nr; k++) rep_place(k, rep_[k].u0 + (rep_[k].u - rep_[k].u0) * a);
         rt_on = mode;
+        rt_mel_ = nm > 0;
+        fe_b = 1 - a;
+        fe_re = re || nm;
         rt_a = a;
+        GLuint f_ = fbo;
+        int sk = (sb_n + 1) % NSUB;
+        if (mode == 2) { /* straight into the texture of the view, without going through the target and its copies */
+            if (!sb_b) pglGenFramebuffers(1, &sb_b);
+            pglBindFramebuffer(GL_FRAMEBUFFER, sb_b);
+            pglFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sb_t[sk], 0);
+            fbo = sb_b;
+        }
         on_ex = mode == 1 ? ex : 0;
         on_ey = mode == 1 ? ey : 0;
         scene_();
-        rt_on = 0;
+        rt_on = fe_re = 0;
+        fe_b = 0;
         on_ex = on_ey = 0;
-        for (int k = 0; k < nr; k++) rep_place(k, rep_[k].u);
         for (int k = 0; k < nm; k++) ech[k].m->v = ech[k].v;
         memcpy(vu, sv, n * sizeof(Vu));
-        sb_n = (sb_n + 1) % NSUB;
-        t_range(sb_t[sb_n]);
-        glFinish();
-        EnterCriticalSection(&t_cs);
-        s->kj[s->nk] = j;
-        s->kt[s->nk] = sb_t[sb_n];
-        s->kf[s->nk] = sb_f[sb_n];
-        s->K = K;
-        s->nk++;
-        t_gen++;
-        LeaveCriticalSection(&t_cs);
-        double d = heure() - t;
-        cout += .3 * (d - cout);
-        rt_nb++;
+        sb_n = sk;
+        if (mode == 2) {
+            fbo = f_;
+            pglBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        } else
+            t_range(sb_t[sb_n]);
+        rq_[rq_n].f = pFence ? pFence(0x9117, 0) : 0;
+        if (pFence)
+            glFlush();
+        else
+            glFinish();
+        rq_[rq_n].j = j;
+        rq_[rq_n].k = sb_n;
+        rq_[rq_n++].t = t;
+        faits++;
+    }
+    while (rq_n) rq_rend(s, K, lat, 1);
+    if (faits) {
+        double d = heure() - deb;
+        cout += .3 * (d / faits - cout);
+        rt_nb += faits;
         rt_ms += d * 1000;
     }
     *co = s->nk ? cout : cout * .9; /* a single slow view must not stop them for good */
@@ -5535,11 +6290,14 @@ static void rt_vues(int ti, double t0, int mode)
 static void pa_oubli(void);
 static void rt_oubli(void)
 {
+    vb_oubli();
     fd_t = fd_f = an_at = 0;
+    sol_neuf = 1;
     pa_oubli();
     fd_w = sb_w = 0;
     memset(sb_t, 0, sizeof sb_t);
     memset(sb_f, 0, sizeof sb_f);
+    sb_b = 0;
     on_pr = 0;
 }
 #include "pause.h"
@@ -5799,6 +6557,10 @@ static void copie(void *src, RECT *q, int dx, int dy, int dw, int dh)
         dh = sh;
     }
     if (sw >= W && sh >= H) lastsrc = d.lpSurface;
+    if (dw == sw && dh == sh && !dx && !dy && dw == W && dh == H) {
+        pcopie(front, W * 2, (u8 *)d.lpSurface + sy * d.lPitch + sx * 2, d.lPitch, W * 2, H);
+        dh = 0;
+    }
     for (int y = 0; y < dh; y++) {
         int Y = dy + y;
         if (Y < 0 || Y >= H) continue;
@@ -6504,6 +7266,31 @@ static void souffle_pose(void)
         VirtualProtect(q, 5, o, &o);
     }
 }
+/* same trap for the sprite put together by 0x90c3d0 and drawn by 0x947ef0: its own screen test (0x90c430) is noted, and the drawing is
+ * skipped when it gave up */
+extern void h_lentille(void), h_lentille_vue(void);
+__asm__(
+    ".globl _h_lentille\n_h_lentille:\n movl $0,_len_vu\n addl $4,%esp\n movl $0x90c970,%eax\n call *%eax\n cmpl $0,_len_vu\n jne 1f\n "
+    "pushl $0x94809d\n ret\n1: pushl $0x948011\n ret\n"
+    ".globl _h_lentille_vue\n_h_lentille_vue:\n popl _len_ret\n movl $0x420cf0,%eax\n call *%eax\n pushl _len_ret\n testb %al,%al\n "
+    "je 1f\n movl $1,_len_vu\n1: ret\n");
+u32 len_vu __attribute__((used)), len_ret __attribute__((used));
+static void lentille_pose(void)
+{
+    static const u8 v[5] = {0xe8, 0x5f, 0x49, 0xfc, 0xff}, w[5] = {0xe8, 0xbb, 0x48, 0xb1, 0xff}, f[3] = {0x5f, 0x5e, 0x5b};
+    u8 *q = (u8 *)0x94800c, *t = (u8 *)0x90c430;
+    DWORD o;
+    if (memcmp(q, v, 5) || memcmp(t, w, 5) || memcmp((void *)0x94809d, f, 3)) {
+        L("sprite at the edge: unexpected code, left as is\n");
+        return;
+    }
+    if (!VirtualProtect(t, 5, PAGE_EXECUTE_READWRITE, &o)) return;
+    *(u32 *)(t + 1) = (u32)h_lentille_vue - 0x90c435;
+    VirtualProtect(t, 5, o, &o);
+    if (!VirtualProtect(q, 5, PAGE_EXECUTE_READWRITE, &o)) return;
+    *(u32 *)(q + 1) = (u32)h_lentille - 0x948011;
+    VirtualProtect(q, 5, o, &o);
+}
 BOOL WINAPI DllMain(HINSTANCE h, DWORD r, void *x)
 {
     if (r != 1) return 1;
@@ -6650,6 +7437,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD r, void *x)
     vp((void *)(0xae905c + 0x5c), ui_pick);
     rangee_pose();
     souffle_pose();
+    lentille_pose();
     L("ready\n");
     return 1;
 }

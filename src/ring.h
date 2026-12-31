@@ -109,6 +109,11 @@ static int anneau(u32 *a, u32 ecx)
         an_.ph0 = d < 2.5f ? p - d : p;
         an_.ph = p;
     }
+    if (mapok && fabsf(mzo - sc) < .01f) { /* the game rounds this place; back on the grid of the ground */
+        float gx = -(msx + mox) * mzo, gy = -(msy + moy) * mzo;
+        x = gx + floorf((x - gx) / sc + .5f) * sc;
+        y = gy + floorf((y - gy) / sc + .5f) * sc;
+    }
     an_.x = x;
     an_.y = y;
     an_.s = sc;
@@ -191,27 +196,21 @@ static void an_dessine(Tr *s, float ph, float cx, float cy, float X, float Y, fl
     if (!an_pr) {
         an_pr = mkprog(
             "#version 130\nvoid main(){gl_Position=ftransform();}",
-            "#version 130\nuniform sampler2D a,m,f,s;uniform vec4 A;uniform vec4 I;uniform vec4 E;uniform vec4 M;uniform vec4 F;uniform "
-            "vec4 "
-            "G;out vec4 c;"
-            /* place of point k of the ring at turn u, on its ellipse */
-            "vec2 C(float u,int k){float t=radians((u-7.55)*5.625+90.*float(k-1));return vec2(19.7+16.4*cos(t),19.+10.8*sin(t));}"
-            "bool D(vec2 g,vec2 m){return all(lessThan(abs(g-m),vec2(3.6,3.)));}"
-            "vec4 T(vec2 g,int n){ivec2 i=ivec2(floor(g))+2;if(any(lessThan(i,ivec2(0)))||any(greaterThanEqual(i,ivec2(42))))return "
-            "vec4(0.);"
-            "return texelFetch(a,ivec2(i.x,i.y+42*n),0);}"
-            "void main(){vec2 P=vec2(gl_FragCoord.x-G.x,G.z-(gl_FragCoord.y-G.y)),g=(P-A.xy)/(A.z*A.w)+19.;"
-            "float r=floor(I.x+.5);int n=int(mod(r,16.));c=vec4(0.);bool l=false;"
-            /* the points move without being redrawn; the line comes from a picture that has no point there */
-            "for(int k=0;k<4;k++){vec2 m=C(I.x,k),o=C(r,k);if(D(g,m)&&c.a<.01)c=T(g-m+o,n);if(D(g,o))l=true;}"
-            "if(c.a<.01)c=T(g,l?(n+8)%16:n);if(c.a<.01)discard;"
+            "#version 130\nuniform sampler2D a,m,f,s;uniform vec4 A;uniform vec4 I;uniform vec4 E;uniform vec4 M;uniform vec4 Z;uniform "
+            "vec4 G;out vec4 c;\n"
+            /* point of picture I.x of the ring, for the 2D filter */
+            "vec4 TX(sampler2D s,ivec2 i,ivec2 z){i+=2;if(any(lessThan(i,ivec2(0)))||any(greaterThanEqual(i,ivec2(42))))return vec4(0.);"
+            "return texelFetch(s,ivec2(i.x,i.y+42*int(I.x)),0);}\n"
+            LIB
+            "void main(){vec2 P=vec2(gl_FragCoord.x-G.x,G.z-(gl_FragCoord.y-G.y)),g=(P-A.xy)/A.w+19.;"
+            "c=clamp(F(a,g,ivec2(38),vec2(1./A.w,0.),vec2(0.,1./A.w)),0.,1.);c.rgb=min(c.rgb,c.aaa);if(c.a<.01)discard;"
             "vec2 e=(P-E.xy)/E.z;if(M.z>0.){vec2 "
-            "q=(floor(e/A.z)+.5-M.xy)/A.w+M.z*.5;if(texelFetch(m,ivec2(clamp(floor(q),vec2(0),vec2(M.z-1."
-            "))),0).r>.5)discard;}ivec2 w=ivec2(floor(e)-F.xy);if(all(greaterThanEqual(w,ivec2(0)))&&all(lessThan(w,ivec2(F.zw)))){vec3 "
-            "d=abs(texelFetch(f,ivec2(w.x,int(F.w)-1-w.y),0).rgb-texelFetch(s,ivec2(int(floor(e.x)),int(G.z)-1-int(floor(e.y))),0).rgb);"
+            "q=(floor(e/A.z)+.5-M.xy)/I.y+M.z*.5;if(texelFetch(m,ivec2(clamp(floor(q),vec2(0),vec2(M.z-1."
+            "))),0).r>.5)discard;}ivec2 w=ivec2(floor(e)-Z.xy);if(all(greaterThanEqual(w,ivec2(0)))&&all(lessThan(w,ivec2(Z.zw)))){vec3 "
+            "d=abs(texelFetch(f,ivec2(w.x,int(Z.w)-1-w.y),0).rgb-texelFetch(s,ivec2(int(floor(e.x)),int(G.z)-1-int(floor(e.y))),0).rgb);"
             "if(max(d.r,max(d.g,d.b))>.012)discard;}}");
-        static const char *n[7] = {"A", "I", "E", "M", "F", "G", "a"};
-        for (int i = 0; i < 6; i++) an_u[i] = pglGetUniformLocation(an_pr, n[i]);
+        static const char *n[7] = {"A", "I", "E", "M", "Z", "G", "fl"};
+        for (int i = 0; i < 7; i++) an_u[i] = pglGetUniformLocation(an_pr, n[i]);
         pglUseProgram(an_pr);
         pglUniform1i(pglGetUniformLocation(an_pr, "a"), 0);
         pglUniform1i(pglGetUniformLocation(an_pr, "m"), 1);
@@ -219,12 +218,16 @@ static void an_dessine(Tr *s, float ph, float cx, float cy, float X, float Y, fl
         pglUniform1i(pglGetUniformLocation(an_pr, "s"), 3);
     }
     int *v = s->a_v;
-    float k = (float)s->w / s->W, x = cx - s->a_s * k * .5f, y = cy - s->a_s * k * .5f;
+    /* same pixels as the map: its grid, shown where the scene is; the ring is centred on the map pixel under the mouse */
+    float k = (float)s->w / s->W, pas = s->a_s * k * r, x = X + s->a_x * k * r, y = Y + s->a_y * k * r;
+    x += floorf((cx + .5f - x) / pas) * pas;
+    y += floorf((cy + .5f - y) / pas) * pas;
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     pglUseProgram(an_pr);
-    pglUniform4f(an_u[0], floorf(x + .5f), floorf(y + .5f), k, s->a_s);
-    pglUniform4f(an_u[1], ph, 0, 0, 0);
+    pglUniform1i(an_u[6], op_f2);
+    pglUniform4f(an_u[0], x, y, k, pas);
+    pglUniform4f(an_u[1], ph, s->a_s, 0, 0);
     pglUniform4f(an_u[2], X, Y, r, 0);
     pglUniform4f(an_u[3], s->a_x, s->a_y, v[4], v[5]);
     pglUniform4f(an_u[4], v[6], v[7], fo ? v[8] : 0, v[9]);
@@ -234,7 +237,7 @@ static void an_dessine(Tr *s, float ph, float cx, float cy, float X, float Y, fl
         pglActiveTexture(GL_TEXTURE0 + i);
         glBindTexture(GL_TEXTURE_2D, tt[i]);
     }
-    float m = 22 * s->a_s * k + 2, x0 = x - m, y0 = y - m, x1 = x + m, y1 = y + m;
+    float m = 23 * pas + 2, x0 = x - m, y0 = y - m, x1 = x + m, y1 = y + m;
     glBegin(GL_TRIANGLE_STRIP);
     glVertex2f(x0, y0);
     glVertex2f(x1, y0);
