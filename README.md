@@ -60,7 +60,7 @@ All filters are off by default. You can turn on linear, sharp bilinear or FSR 1 
 - The interface can be enlarged up to 4.5 times in 4K. The cursor has its own size setting.
 - Missions start with the original field of view, so soldiers stay easy to see. You can zoom out to the whole map from there.
 - The mouse, the camera and the wheel zoom move at your screen's refresh rate.
-- Characters move smoothly between game frames.
+- Characters move smoothly between game frames. So do the selection ring, the green marker and the noise waves on the ground.
 - The pause menu keeps the game's resolution. The 2001 game switches to 640x480 for it.
 - Zooming out stops when the map fills the screen. A map smaller than your resolution is enlarged until it does. Interiors still have black around them, like in 2001.
 - The mission keeps running when you alt-tab.
@@ -119,8 +119,9 @@ The graphics settings are in the game under Options > Graphics options. They are
 | `filter_textures`, `filter_3d`, `filter_2d` | `0` off, `1` linear, `2` sharp bilinear, `3` FSR 1 |
 | `smooth_movement` | `1` characters move at the screen refresh rate (default), `0` at 25 fps |
 | `hd_pause_menu` | `1` pause menu at the game's resolution (default), `0` in 640x480 |
+| `fine_waves` | `0` noise and explosion waves with the pixels of the 2001 game (default), `1` as fine as `render_3d` |
 
-The last two are only in the file. Restart the game after changing them.
+The last three are only in the file. Restart the game after changing them.
 
 ### 3D rendering levels
 

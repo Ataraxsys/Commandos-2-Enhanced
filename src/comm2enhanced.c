@@ -31,7 +31,8 @@ static int W = 640, H = 480;
 static HWND hw;
 static int DW, DH, vx, vy, vw, vh, aw, ah; /* aw,ah: area used on screen; vw,vh: render size */
 /* settings of the Graphics options page, kept in <DLL name>.ini */
-static int op_natif, op_res = 3, op_rendu = 4, op_ui = 2, op_cu = 2, op_ft, op_f3, op_f2; /* filters: model textures, 3D upscaling, 2D */
+static int op_natif, op_res = 3, op_rendu = 4, op_ui = 2, op_cu = 2, op_ft, op_f3, op_f2,
+                     on_fin; /* filters: model textures, 3D upscaling, 2D */
 static const int res_l[7] = {640, 800, 1024, 1280, 1920, 2560, 3840}, res_h[7] = {480, 600, 768, 720, 1080, 1440, 2160};
 #define NUI 22
 static const float ui_v[NUI] = {1.f, 1.25f, 4 / 3.f,  1.5f, 5 / 3.f,  1.75f, 2.f, 2.25f, 7 / 3.f,  2.5f, 8 / 3.f, 2.75f,
@@ -67,24 +68,29 @@ typedef void(APIENTRY *PSUB)(void);
     X(PFNGLFRAMEBUFFERTEXTURE2DPROC, glFramebufferTexture2D)                                                                               \
     X(PFNGLUNIFORM1FPROC, glUniform1f)                                                                                                     \
     X(PFNGLCREATESHADERPROC, glCreateShader)                                                                                               \
-    X(PFNGLSHADERSOURCEPROC, glShaderSource) X(PFNGLCOMPILESHADERPROC, glCompileShader) X(PFNGLGETSHADERINFOLOGPROC, glGetShaderInfoLog)   \
-        X(PFNGLCREATEPROGRAMPROC, glCreateProgram) X(PFNGLATTACHSHADERPROC, glAttachShader) X(PFNGLLINKPROGRAMPROC, glLinkProgram)         \
-            X(PFNGLGETPROGRAMIVPROC, glGetProgramiv) X(PFNGLUSEPROGRAMPROC, glUseProgram)                                                  \
-                X(PFNGLBINDATTRIBLOCATIONPROC, glBindAttribLocation) X(PFNGLGETUNIFORMLOCATIONPROC, glGetUniformLocation) X(               \
-                    PFNGLUNIFORM1IPROC, glUniform1i) X(PFNGLUNIFORM4FPROC, glUniform4f) X(PFNGLUNIFORM2FPROC, glUniform2f)                 \
-                    X(PFNGLVERTEXATTRIBPOINTERPROC, glVertexAttribPointer) X(PFNGLENABLEVERTEXATTRIBARRAYPROC, glEnableVertexAttribArray)  \
-                        X(PFNGLDISABLEVERTEXATTRIBARRAYPROC, glDisableVertexAttribArray) X(PFNGLGENBUFFERSPROC, glGenBuffers)              \
-                            X(PFNGLBINDBUFFERPROC, glBindBuffer) X(PFNGLMAPBUFFERRANGEPROC, glMapBufferRange)                              \
-                                X(PFNGLBUFFERSTORAGEPROC, glBufferStorage) X(PFNGLTEXBUFFERPROC, glTexBuffer)                              \
-                                    X(PFNGLUNIFORM3IPROC, glUniform3i) X(PFNGLDELETEBUFFERSPROC, glDeleteBuffers)                          \
-                                        X(PFNGLBUFFERDATAPROC, glBufferData) X(PFNGLACTIVETEXTUREPROC, glActiveTexture)                    \
-                                            X(PFNGLGENFRAMEBUFFERSPROC, glGenFramebuffers) X(PFNGLBINDFRAMEBUFFERPROC, glBindFramebuffer)  \
-                                                X(PFNGLGENRENDERBUFFERSPROC, glGenRenderbuffers)                                           \
-                                                    X(PFNGLBINDRENDERBUFFERPROC, glBindRenderbuffer)                                       \
-                                                        X(PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC, glRenderbufferStorageMultisample)       \
-                                                            X(PFNGLFRAMEBUFFERRENDERBUFFERPROC, glFramebufferRenderbuffer)                 \
-                                                                X(PFNGLCHECKFRAMEBUFFERSTATUSPROC, glCheckFramebufferStatus)               \
-                                                                    X(PFNGLBLITFRAMEBUFFERPROC, glBlitFramebuffer)
+    X(PFNGLSHADERSOURCEPROC, glShaderSource)                                                                                               \
+    X(PFNGLCOMPILESHADERPROC, glCompileShader)                                                                                             \
+    X(PFNGLGETSHADERINFOLOGPROC, glGetShaderInfoLog)                                                                                       \
+    X(PFNGLCREATEPROGRAMPROC, glCreateProgram)                                                                                             \
+    X(PFNGLATTACHSHADERPROC, glAttachShader)                                                                                               \
+    X(PFNGLLINKPROGRAMPROC, glLinkProgram)                                                                                                 \
+    X(PFNGLGETPROGRAMIVPROC, glGetProgramiv)                                                                                               \
+    X(PFNGLUSEPROGRAMPROC, glUseProgram) X(PFNGLBINDATTRIBLOCATIONPROC, glBindAttribLocation)                                              \
+        X(PFNGLGETUNIFORMLOCATIONPROC, glGetUniformLocation) X(PFNGLUNIFORM1IPROC, glUniform1i) X(PFNGLUNIFORM4FPROC, glUniform4f)         \
+            X(PFNGLUNIFORM2FPROC, glUniform2f) X(PFNGLVERTEXATTRIBPOINTERPROC, glVertexAttribPointer)                                      \
+                X(PFNGLENABLEVERTEXATTRIBARRAYPROC, glEnableVertexAttribArray)                                                             \
+                    X(PFNGLDISABLEVERTEXATTRIBARRAYPROC, glDisableVertexAttribArray) X(PFNGLGENBUFFERSPROC, glGenBuffers)                  \
+                        X(PFNGLBINDBUFFERPROC, glBindBuffer) X(PFNGLMAPBUFFERRANGEPROC, glMapBufferRange)                                  \
+                            X(PFNGLBUFFERSTORAGEPROC, glBufferStorage) X(PFNGLTEXBUFFERPROC, glTexBuffer)                                  \
+                                X(PFNGLUNIFORM3IPROC, glUniform3i) X(PFNGLDELETEBUFFERSPROC, glDeleteBuffers)                              \
+                                    X(PFNGLBUFFERDATAPROC, glBufferData) X(PFNGLACTIVETEXTUREPROC, glActiveTexture)                        \
+                                        X(PFNGLGENFRAMEBUFFERSPROC, glGenFramebuffers) X(PFNGLBINDFRAMEBUFFERPROC, glBindFramebuffer)      \
+                                            X(PFNGLGENRENDERBUFFERSPROC, glGenRenderbuffers)                                               \
+                                                X(PFNGLBINDRENDERBUFFERPROC, glBindRenderbuffer)                                           \
+                                                    X(PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC, glRenderbufferStorageMultisample)           \
+                                                        X(PFNGLFRAMEBUFFERRENDERBUFFERPROC, glFramebufferRenderbuffer)                     \
+                                                            X(PFNGLCHECKFRAMEBUFFERSTATUSPROC, glCheckFramebufferStatus)                   \
+                                                                X(PFNGLBLITFRAMEBUFFERPROC, glBlitFramebuffer)
 #define X(t, n) static t p##n;
 GLF(X)
 #undef X
@@ -1795,10 +1801,46 @@ static void dehors(Vu *v, u32 e)
 #define NREP 8
 static struct {
     GLuint t;
-    V v[6];
+    V v[24], b[24]; /* four quarters, one per point of the green marker; b: as drawn by the game */
     Lot l;
     Mod m;
+    /* green marker: 4 pictures there and back, each shown twice; u, u0: place in this series, in this frame and the one before */
+    int vert, n, sens, fois, id;
+    float u, u0;
 } rep_[NREP];
+static int mv_on;
+static HANDLE t_fil;
+static int an_num(u32 s, int max);
+/* the points of the marker go in and out along a diagonal: their place at step u */
+static void rep_place(int k, float u)
+{
+    float d = rep_[k].vert ? u - rep_[k].n : 0;
+    for (int i = 0; i < 24; i++) {
+        int c = i / 6;
+        rep_[k].v[i] = rep_[k].b[i];
+        rep_[k].v[i].x += (c & 1 ? -.6f : .55f) * d;
+        rep_[k].v[i].y += (c & 2 ? -.37f : .36f) * d;
+    }
+}
+static void rep_pas(int k, u32 s, u32 *q)
+{
+    int n = rep_[k].n, suit = rep_[k].vert && rep_[k].id == ca_id - 1;
+    rep_[k].vert = mv_on && t_fil && q[0] == 0xae6b2c && q[1] == 36 && q[2] == 26;
+    rep_[k].id = ca_id;
+    if (!rep_[k].vert) return;
+    int m = an_num(s, 3);
+    float u0 = rep_[k].u;
+    rep_[k].n = m;
+    rep_[k].fois = suit && m == n ? rep_[k].fois + 1 : 0;
+    if (!suit)
+        rep_[k].sens = 0;
+    else if (m != n)
+        rep_[k].sens = m > n ? 1 : -1;
+    if (m == 0 && rep_[k].sens) rep_[k].sens = 1;
+    if (m == 3 && rep_[k].sens) rep_[k].sens = -1;
+    rep_[k].u = m + (rep_[k].fois ? .5f * rep_[k].sens : 0);
+    rep_[k].u0 = suit && fabsf(rep_[k].u - u0) < 1.2f ? u0 : rep_[k].u;
+}
 static int nrep, rep_id = -1;
 static int so_x, so_y; /* mouse of the frame, in game pixels */
 static int anneau(u32 *a, u32 ecx);
@@ -1884,23 +1926,30 @@ static int repere(u32 *a, u32 ecx)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     float X0 = (x0 - x) / sc + .5f, Y0 = (y0 - y) / sc + .5f, X1 = (x1 - x) / sc + .5f, Y1 = (y1 - y) / sc + .5f;
-    V f[4] = {{X0, Y0, 100, 0, 0}, {X1, Y0, 100, 1, 0}, {X0, Y1, 100, 0, 1}, {X1, Y1, 100, 1, 1}};
+    float cu = -X0 / (X1 - X0), cv = -Y0 / (Y1 - Y0);
+    if (!(cu > 0 && cu < 1)) cu = .5f; /* cut by the edge of the screen */
+    if (!(cv > 0 && cv < 1)) cv = .5f;
     V *o = rep_[k].v;
-    o[0] = f[0];
-    o[1] = f[1];
-    o[2] = f[2];
-    o[3] = f[1];
-    o[4] = f[3];
-    o[5] = f[2];
+    for (int c = 0; c < 4; c++) {
+        static const u8 co[6] = {0, 1, 2, 1, 3, 2};
+        for (int i = 0; i < 6; i++) {
+            float U = (c & 1) + (co[i] & 1) == 0 ? 0 : (c & 1) + (co[i] & 1) == 2 ? 1 : cu;
+            float W_ = (c >> 1) + (co[i] >> 1) == 0 ? 0 : (c >> 1) + (co[i] >> 1) == 2 ? 1 : cv;
+            V f = {X0 + (X1 - X0) * U, Y0 + (Y1 - Y0) * W_, 100, U, W_};
+            rep_[k].b[c * 6 + i] = f;
+        }
+    }
+    rep_pas(k, s, q);
+    rep_place(k, rep_[k].u);
     rep_[k].l.tex = rep_[k].t;
     rep_[k].l.first = 0;
-    rep_[k].l.n = 6;
+    rep_[k].l.n = 24;
     rep_[k].l.dec = 4;
     memset(m, 0, sizeof *m);
     m->w = w;
     m->h = h;
     m->v = o;
-    m->nv = 6;
+    m->nv = 24;
     m->l = &rep_[k].l;
     m->nl = 1;
     v->m = m;
@@ -3859,6 +3908,8 @@ static void attr(void)
 /* rt_on: drawing an in-between view, 1 for a rotating room, 2 when only the characters move; rt_R turns the orientation of the current
  * frame into the wanted one (no perspective: exact computation) */
 static int rt_on;
+static float rt_a; /* progress of the in-between view */
+static void an_vue(void);
 static float rt_R[9];
 static void rt_mat(Mod *m, int on)
 {
@@ -4348,12 +4399,13 @@ typedef struct {
     float bx, by, x, y, z;
     u32 g;
     int nk, K, rot, kj[12];
-    GLuint kt[12];
+    GLuint kt[12], kf[12]; /* kf: ground around the ring in each view */
+    int onde;
     int np[2];
     GLuint pb[2];
     int an, a_v[10];
     GLuint at[3];
-    float a_x, a_y, a_s;
+    float a_x, a_y, a_s, a_p[2];
 } Tr;
 static double t_pas = 1. / 240;
 static Tr tr_[4];
@@ -4577,11 +4629,12 @@ static void t_lentille(Tr *s, float cx, float cy, int b)
 static int mv_on = 1, mv_prevu;
 #include "rain.h"
 #include "ring.h"
+#include "wave.h"
 static int t_compose(int force)
 {
     static int gen = -1, ox, oy;
     static GLuint ovue;
-    static float px, py, pz, pa;
+    static float px, py, pz, pa, pph;
     EnterCriticalSection(&t_cs);
     if (t_cur < 0) {
         LeaveCriticalSection(&t_cs);
@@ -4610,6 +4663,11 @@ static int t_compose(int force)
         av = (float)((t - t_t0) / t_T);
         av = av < 0 ? 0 : av > 1 ? 1 : av;
     }
+    float ph = 0; /* turn of the ground ring */
+    if (s->an) {
+        ph = (float)((t - t_t0) / t_T);
+        ph = s->a_p[0] + (s->a_p[1] - s->a_p[0]) * (ph < 0 ? 0 : ph > 1 ? 1 : ph);
+    }
     int dx = 0, dy = 0;
     POINT p;
     if (s->cur && GetForegroundWindow() == hw && GetCursorPos(&p)) {
@@ -4623,7 +4681,7 @@ static int t_compose(int force)
         dx = (int)floorf(p.x - s->vx + .5f - s->bx * s->w / s->W + .5f);
         dy = (int)floorf(p.y - s->vy + .5f - s->by * s->h / s->H + .5f);
     }
-    if (!force && gen == t_gen && ox == dx && oy == dy && px == x && py == y && pz == z && ovue == vue && pa == av) {
+    if (!force && gen == t_gen && ox == dx && oy == dy && px == x && py == y && pz == z && ovue == vue && pa == av && pph == ph) {
         LeaveCriticalSection(&t_cs);
         return 0;
     }
@@ -4635,6 +4693,7 @@ static int t_compose(int force)
     py = y;
     pz = z;
     pa = av;
+    pph = ph;
     pglUseProgram(0);
     pglBindFramebuffer(GL_FRAMEBUFFER, 0);
     pglActiveTexture(GL_TEXTURE0);
@@ -4673,7 +4732,13 @@ static int t_compose(int force)
         if (glisse) t_scene(p_, p_->t[0], x, y, z, 1);
         t_scene(s, vue ? vue : s->t[0], x, y, z, 0);
     }
-    if (s->cur) an_dessine(s, s->bx * s->w / s->W + dx, s->by * s->h / s->H + dy, t_o[0], t_o[1], t_o[2], vu_s, b);
+    GLuint fo_s = s->at[2];
+    if (s->onde && s->an) {
+        if (vue == (p_ ? p_->t[0] : 0) && vue) fo_s = 0;
+        for (int k = 0; k < s->nk; k++)
+            if (vue && s->kt[k] == vue) fo_s = s->kf[k];
+    }
+    if (s->cur) an_dessine(s, ph, s->bx * s->w / s->W + dx, s->by * s->h / s->H + dy, t_o[0], t_o[1], t_o[2], vu_s, fo_s, b);
     pl_dessine(s, av);
     if (s->bd > 0) {
         glClearColor(0, 0, 0, 1);
@@ -4857,6 +4922,17 @@ static void fond_copie(int rend)
     pglBlitFramebuffer(0, 0, vw, vh, 0, 0, vw, vh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     pglBindFramebuffer(GL_FRAMEBUFFER, fbo);
 }
+/* room: the waves come between two models, and so does the ground kept for the ring in the in-between views */
+static int on_coupe(int k) { return pi_m && ((on_la() && on_ici(k)) || (rt_on && (rt_on == 1 || on_la()) && an_.pret && k == an_.nb)); }
+static void on_place(int k)
+{
+    if (!on_coupe(k)) return;
+    on_dessine(rt_on ? rt_a : 1, k);
+    if (rt_on && k == an_.nb) an_vue();
+    pglActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, tocc);
+    pglActiveTexture(GL_TEXTURE0);
+}
 static void scene_(void)
 {
     if (!rt_on)
@@ -4881,6 +4957,8 @@ static void scene_(void)
     V q[4] = {{-1, 1, 0, 0, 0}, {1, 1, 0, 1, 0}, {-1, -1, 0, 0, 1}, {1, -1, 0, 1, 1}};
     if (rt_on == 2) {
         fond_copie(1);
+        on_dessine(rt_a, -1);
+        if (!pi_m) an_vue();
         goto modeles;
     }
     pglActiveTexture(GL_TEXTURE0);
@@ -4942,7 +5020,8 @@ static void scene_(void)
         }
     }
     if (!rt_on && mv_prevu) fond_copie(0);
-    if (!rt_on) an_fond();
+    if (!rt_on) on_dessine(1, -1);
+    if (!rt_on && !an_fait) an_fond();
 modeles:
     if (nvu) {
         int tot = 0;
@@ -4988,6 +5067,7 @@ modeles:
         attr();
         o = 0;
         for (int d = 0; d < nvu;) {
+            on_place(d);
             if (vu[d].ly >= 0 || !(vu[d].s > 0 && vu[d].s < 64)) {
                 o += vu[d].m->nv;
                 d++;
@@ -4995,7 +5075,7 @@ modeles:
             } /* one group per scale: the scene, then what the game draws without zoom */
             float z = vu[d].s, p = pas3(z, 1);
             int f = d, cale = mapok && mzo != 1.f && fabsf(z - mzo) < .01f;
-            while (f < nvu && (vu[f].ly >= 0 || fabsf(vu[f].s - z) < .001f)) f++;
+            while (f < nvu && (vu[f].ly >= 0 || fabsf(vu[f].s - z) < .001f) && (f == d || !on_coupe(f))) f++;
             float gx = cale ? phase(-(msx + mox) * mzo, p) : 0, gy = cale ? phase(-(msy + moy) * mzo, p) : 0;
             /* below MAX, the points are visible: each character has its own grid, which moves with it. On a common, still grid its points
              * change at every step, and the eye sees a much finer picture than the setting */
@@ -5052,8 +5132,8 @@ modeles:
                     if (v->rep) { /* marker: its mesh gives its place */
                         b[0] = v->x + m->v[0].x * v->s - ma;
                         b[1] = v->y + m->v[0].y * v->s - ma;
-                        b[2] = v->x + m->v[4].x * v->s + ma;
-                        b[3] = v->y + m->v[4].y * v->s + ma;
+                        b[2] = v->x + m->v[m->nv - 2].x * v->s + ma;
+                        b[3] = v->y + m->v[m->nv - 2].y * v->s + ma;
                     }
                     if (m->piece || v->on || cou) {
                         b[0] = b[1] = 0;
@@ -5081,6 +5161,7 @@ modeles:
             }
             cib_fin(tot, 0, 0, vw, vh);
         }
+        on_place(nvu);
         base_ = tot;
     } else {
         base_ = 0;
@@ -5091,8 +5172,20 @@ modeles:
 /* rotating room: after the complete frame (already published, it will be shown last), the in-between views are drawn in the order the other
  * thread needs them. Characters go straight from their old place to the new one */
 #define NSUB 12
-static GLuint sb_t[NSUB];
-static int sb_w, sb_h, sb_n;
+static GLuint sb_t[NSUB], sb_f[NSUB];
+static int sb_n;
+/* around the ring: the ground of this view, when a wave distorts it */
+static void an_vue(void)
+{
+    if (!(on_la() || rt_on == 1) || !an_.pret || an_.fw <= 0 || an_.fh <= 0) return;
+    int k = (sb_n + 1) % NSUB;
+    if (!sb_f[k]) glGenTextures(1, &sb_f[k]);
+    pglActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, sb_f[k]);
+    glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, an_.fx, vh - an_.fy - an_.fh, an_.fw, an_.fh, 0);
+    filtre(0);
+}
+static int sb_w, sb_h;
 static int rt_nb, rt_mel;
 static double rt_ms;
 typedef struct {
@@ -5213,6 +5306,9 @@ static int mv_bouge(double t)
             break;
         }
     }
+    for (int k = 0; k < nrep && rep_id == ca_id; k++)
+        if (rep_[k].vert && rep_[k].u != rep_[k].u0) mv_nb++;
+    mv_nb += on_la();
     return mv_nb > 0;
 }
 static void rt_vues(int ti, double t0, int mode)
@@ -5366,9 +5462,16 @@ static void rt_vues(int ti, double t0, int mode)
                     }
                 }
             }
+        int nr = rep_id == ca_id ? nrep : 0;
+        for (int k = 0; k < nr; k++) rep_place(k, rep_[k].u0 + (rep_[k].u - rep_[k].u0) * a);
         rt_on = mode;
+        rt_a = a;
+        on_ex = mode == 1 ? ex : 0;
+        on_ey = mode == 1 ? ey : 0;
         scene_();
         rt_on = 0;
+        on_ex = on_ey = 0;
+        for (int k = 0; k < nr; k++) rep_place(k, rep_[k].u);
         for (int k = 0; k < nm; k++) ech[k].m->v = ech[k].v;
         memcpy(vu, sv, n * sizeof(Vu));
         sb_n = (sb_n + 1) % NSUB;
@@ -5377,6 +5480,7 @@ static void rt_vues(int ti, double t0, int mode)
         EnterCriticalSection(&t_cs);
         s->kj[s->nk] = j;
         s->kt[s->nk] = sb_t[sb_n];
+        s->kf[s->nk] = sb_f[sb_n];
         s->K = K;
         s->nk++;
         t_gen++;
@@ -5392,10 +5496,12 @@ static void rt_vues(int ti, double t0, int mode)
 static void pa_oubli(void);
 static void rt_oubli(void)
 {
-    fd_t = fd_f = 0;
+    fd_t = fd_f = an_at = 0;
     pa_oubli();
     fd_w = sb_w = 0;
     memset(sb_t, 0, sizeof sb_t);
+    memset(sb_f, 0, sizeof sb_f);
+    on_pr = 0;
 }
 #include "pause.h"
 #include "progress.h"
@@ -5460,6 +5566,17 @@ static void presente(void)
     }
     if (ca_ok && uion == 1 && actif) tourne = rt_tourne(t_ici) ? 1 : mv_bouge(t_ici) ? 2 : 0;
     mv_prevu = tourne == 2;
+    an_piece();
+#if TEST
+    {
+        static int der = -1;
+        if (an_fait && der != an_.nb) {
+            der = an_.nb;
+            for (int i = 0; i < nvu; i++)
+                L("ordre %d/%d : piece %d on %d rep %d cle %x\n", i, an_.nb, vu[i].m->piece, vu[i].on, vu[i].rep, vu[i].cle);
+        }
+    }
+#endif
     scene_();
     {
         int i = t_libre();
@@ -5478,6 +5595,7 @@ static void presente(void)
         s->ui = (uion && actif) || pa || pr_;
         s->cam = ca_ok && s->ui && uion == 1 && !pr_;
         s->nk = 0;
+        s->onde = tourne == 1 || (tourne && on_la());
         s->rot = tourne;
         s->cur = s->ui && !pr_ && (ui_b[5][2] > ui_b[5][0] || ui_b[8][2] > ui_b[8][0]);
         s->bx = ui_B[5][0];
@@ -5520,6 +5638,7 @@ static void presente(void)
                 s->rot = v->rot;
                 memcpy(s->kj, v->kj, sizeof s->kj);
                 memcpy(s->kt, v->kt, sizeof s->kt);
+                memcpy(s->kf, v->kf, sizeof s->kf);
             }
         }
         t_publie(i);
@@ -6028,13 +6147,13 @@ static void op_lit(void)
     static const struct {
         const char *n;
         int *v, max;
-    } r[6] = {{"render_3d", &op_rendu, 4}, {"filter_textures", &op_ft, 3}, {"filter_3d", &op_f3, 3},
-              {"filter_2d", &op_f2, 3},    {"smooth_movement", &mv_on, 1}, {"hd_pause_menu", &pa_op, 1}};
+    } r[7] = {{"render_3d", &op_rendu, 4},    {"filter_textures", &op_ft, 3}, {"filter_3d", &op_f3, 3},  {"filter_2d", &op_f2, 3},
+              {"smooth_movement", &mv_on, 1}, {"hd_pause_menu", &pa_op, 1},   {"fine_waves", &on_fin, 1}};
     while (fgets(li, sizeof li, f)) {
         if (sscanf(li, " %31[^ =\t\r\n]%*[ =\t]%d", n, &v) != 2 || n[0] == ';' || n[0] == '#' || n[0] == '[') continue;
         for (int k = 0; k < NCO; k++)
             if (!strcmp(n, co_nom[k])) co_v[k] = v != 0;
-        for (int k = 0; k < 6; k++)
+        for (int k = 0; k < 7; k++)
             if (!strcmp(n, r[k].n) && v >= 0 && v <= r[k].max) *r[k].v = v;
         if (!strcmp(n, "resolution") && (e = strpbrk(li, "xX")))
             for (int i = 0; i < 7; i++)
@@ -6059,8 +6178,9 @@ static void op_ecrit(void)
         "; 0 = original, 1 = x1.25, 2 = x1.5, 3 = x2, 4 = max\nrender_3d=%d\n; percent, 9900 = max\ninterface_scale=%d\ncursor_scale=%d\n; "
         "0 = off, 1 = linear, 2 = sharp bilinear, 3 = FSR\nfilter_textures=%d\nfilter_3d=%d\nfilter_2d=%d\n"
         "; Characters and vehicles move at the screen's refresh rate: 1 = on, 0 = off\nsmooth_movement=%d\n"
-        "; Pause menu over the mission at the game resolution: 1 = on, 0 = off (640x480), applied at next start\nhd_pause_menu=%d\n",
-        op_rendu, (int)(ui_v[op_ui] * 100), (int)(ui_v[op_cu] * 100), op_ft, op_f3, op_f2, mv_on, pa_op);
+        "; Pause menu over the mission at the game resolution: 1 = on, 0 = off (640x480), applied at next start\nhd_pause_menu=%d\n"
+        "; Noise and explosion waves: 0 = pixels of the original game, 1 = as fine as render_3d, applied at next start\nfine_waves=%d\n",
+        op_rendu, (int)(ui_v[op_ui] * 100), (int)(ui_v[op_cu] * 100), op_ft, op_f3, op_f2, mv_on, pa_op, on_fin);
     fprintf(f, "\n; Optional changes to the base game: 1 = on, 0 = off, applied at next start.\n; Multiplayer: all players should use the "
                "same values.\n");
     for (int k = 0; k < NCO; k++)
@@ -6327,8 +6447,11 @@ static void rangee_pose(void)
  * pixel: right at an edge, the first gives up (off screen) but the drawing still happens, on a sprite never filled -> crash. The drawing is
  * skipped when the first step gave up */
 extern void h_souffle(void);
-__asm__(".globl _h_souffle\n_h_souffle:\n addl $4,%esp\n movl $0,0xba1174\n movl $0x938df0,%eax\n call *%eax\n cmpl $0,0xba1174\n jne 1f\n "
-        "pushl $0x94322b\n ret\n1: pushl $0x9431e6\n ret\n");
+__asm__(
+    ".globl _h_souffle\n_h_souffle:\n pushal\n leal 36(%esp),%eax\n pushl %ebp\n pushl %esi\n pushl %eax\n call _on_prend\n addl "
+    "$12,%esp\n "
+    "testl %eax,%eax\n popal\n jnz 2f\n addl $4,%esp\n movl $0,0xba1174\n movl $0x938df0,%eax\n call *%eax\n cmpl $0,0xba1174\n jne 1f\n "
+    "pushl $0x94322b\n ret\n1: pushl $0x9431e6\n ret\n2: addl $32,%esp\n pushl $0x94322b\n ret\n");
 static void souffle_pose(void)
 {
     static const u8 v[5] = {0xe8, 0x0a, 0x5c, 0xff, 0xff}, w[3] = {0x8b, 0x4d, 0x0c};

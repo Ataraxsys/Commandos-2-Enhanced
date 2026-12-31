@@ -3,25 +3,85 @@
  * scenery (mask of the game, read a little further than the ring) and the characters (difference between the scene with and without them)
  */
 #define AN_M 32 /* how far the ring can go from its place in the frame, in map pixels */
-#define AN_T 640
+#define AN_C 42 /* side of a picture: 38 and a margin of 2 */
 static struct {
-    int pret, w, h, x0, y0; /* picture: size, corner from the centre of the ring */
-    float x, y, s;
+    int pret, nb;               /* nb: models drawn by the game before the ring */
+    float x, y, s, ph, ph0;     /* ph: turn of the ring, in pictures, in this frame and the one before */
     int mw, mh, fx, fy, fw, fh; /* mask; window of the scene, in screen pixels */
 } an_;
 static int an_pris, an_f;
-static u32 an_im[AN_T * AN_T];
+static u32 an_im[16 * AN_C * AN_C];
 static u8 an_mk[256 * 256];
-static GLuint an_tf, an_pr;
+static GLuint an_tf, an_pr, an_at;
 static GLint an_u[8];
+/* number of a picture in its series: the game keeps them one after the other */
+static int an_num(u32 s, int max)
+{
+    int i = 0;
+    while (i < max && ok((void *)(s - 40 * (i + 1)), 40) && !memcmp((void *)(s - 40 * (i + 1)), (void *)s, 12)) i++;
+    return i;
+}
+/* the 16 pictures of the ring (a quarter turn), without enlargement: each is drawn by the game on black then on white in the middle of the
+ * screen, and the difference gives its transparency */
+static int an_atlas(u32 *a, u32 ecx, u32 base)
+{
+    static u32 cle[5];
+    u32 c[5] = {base, *(u32 *)(base + 24), a[5], a[6], a[8]};
+    if (an_at && !memcmp(c, cle, sizeof c)) return 1;
+    u32 self = *(u32 *)ecx, *out = 0, b[12];
+    int X = W / 2, Y = H / 2, x0 = X - AN_C / 2, y0 = Y - AN_C / 2;
+    static u16 av[AN_C * AN_C], no[AN_C * AN_C];
+    memcpy(b, a, sizeof b);
+    ((float *)b)[1] = X;
+    ((float *)b)[2] = Y;
+    ((float *)b)[3] = 1;
+    b[9] = 0;
+    for (int n = 0; n < 16; n++)
+        for (int t = 0; t < 3; t++) {
+            out = 0;
+            if (cs(0x42feb0, self, (u32)&out) || !out) return 0;
+            u16 *px = (u16 *)out[0];
+            int pt = out[1] / 2;
+            if ((void *)px != lastsrc || pt < W) {
+                cs(0x42fee0, self, (u32)&out);
+                return 0;
+            }
+            for (int j = 0; j < AN_C; j++) {
+                u16 *l = px + (y0 + j) * pt + x0;
+                if (!t && !n) memcpy(av + j * AN_C, l, AN_C * 2);
+                if (t == 1) memcpy(no + j * AN_C, l, AN_C * 2);
+                for (int i = 0; t == 2 && i < AN_C; i++) {
+                    int N = no[j * AN_C + i], B = l[i], al = 255 - (((B >> 5 & 63) - (N >> 5 & 63)) * 255 + 31) / 63;
+                    if (al > 255) al = 255;
+                    an_im[(n * AN_C + j) * AN_C + i] =
+                        al < 5 ? 0 : (u32)al << 24 | ((N & 31) * 255 / 31) << 16 | ((N >> 5 & 63) * 255 / 63) << 8 | (N >> 11) * 255 / 31;
+                }
+                if (t == 2)
+                    memcpy(l, av + j * AN_C, AN_C * 2);
+                else
+                    memset(l, t ? 255 : 0, AN_C * 2);
+            }
+            cs(0x42fee0, self, (u32)&out);
+            b[4] = base + 40 * n;
+            if (t < 2) appel(tr_colle, ecx, b + 1, 11);
+        }
+    memcpy(cle, c, sizeof c);
+    if (!an_at) glGenTextures(1, &an_at);
+    pglActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, an_at);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, AN_C, 16 * AN_C, 0, GL_RGBA, GL_UNSIGNED_BYTE, an_im);
+    filtre(0);
+    return 1;
+}
 static int anneau(u32 *a, u32 ecx)
 {
     u32 *q = (u32 *)a[4];
     float x = ((float *)a)[1], y = ((float *)a)[2], sc = ((float *)a)[3];
     if (!t_fil || !mv_on || uion != 1 || ui_cur >= 0 || q[1] != 38 || q[2] != 38 || q[4] != 19 || q[5] != 19 || W > 3840) return 0;
     if (fabsf(x - so_x) > 1.5f * sc + 2 || fabsf(y - so_y) > 1.5f * sc + 2 || !(sc > .2f)) return 0;
-    int *fe = (int *)ecx, w = (int)ceilf(38 * sc) + 4, h = w, mw = 0, mh = 0;
-    if (fe[1] || fe[2] || fe[3] != W || fe[4] != H || w > AN_T || w > W || h > H) return 0;
+    int *fe = (int *)ecx, mw = 0, mh = 0;
+    if (fe[1] || fe[2] || fe[3] != W || fe[4] != H) return 0;
     u32 *mk = (u32 *)a[9];
     if (mk) {
         u32 vt = *(u32 *)mk, r;
@@ -35,56 +95,27 @@ static int anneau(u32 *a, u32 ecx)
             for (int i = 0; i < mw * mh; i++) an_mk[i] = an_mk[i] == 2 ? 255 : 0;
         }
     }
-    /* its picture alone, drawn in the middle of the screen */
-    u32 self = *(u32 *)ecx, *out = 0, b[12];
-    if (cs(0x42feb0, self, (u32)&out) || !out) return 0;
-    u16 *px = (u16 *)out[0];
-    int pt = out[1] / 2, X = W / 2, Y = H / 2, x0 = X - w / 2, y0 = Y - h / 2;
-    if ((void *)px != lastsrc || pt < W) {
-        cs(0x42fee0, self, (u32)&out);
-        return 0;
+    int n = an_num(a[4], 15);
+    if (!ok((void *)(a[4] - 40 * n), 640) || an_num(a[4] - 40 * n + 600, 15) != 15 || !an_atlas(a, ecx, a[4] - 40 * n)) return 0;
+    /* the game changes the picture every two frames and shows 15 of the 16 */
+    static u32 der_s, der_id;
+    static int fois;
+    if (der_id != ca_id) {
+        der_id = ca_id;
+        fois = der_s == a[4] ? fois + 1 : 0;
+        der_s = a[4];
+        float p = (n + (fois ? .5f : 0)) * 16 / 15, d = p - an_.ph;
+        if (d < 0) d += 16;
+        an_.ph0 = d < 2.5f ? p - d : p;
+        an_.ph = p;
     }
-    /* on black then on white: the difference gives its transparency */
-    static u16 av[AN_T * AN_T], no[AN_T * AN_T];
-    memcpy(b, a, sizeof b);
-    ((float *)b)[1] = X;
-    ((float *)b)[2] = Y;
-    b[9] = 0;
-    for (int t = 0; t < 3; t++) {
-        if (t) {
-            out = 0;
-            if (cs(0x42feb0, self, (u32)&out) || !out) return 1;
-            px = (u16 *)out[0];
-            pt = out[1] / 2;
-        }
-        for (int j = 0; j < h; j++) {
-            u16 *l = px + (y0 + j) * pt + x0;
-            if (!t) memcpy(av + j * w, l, w * 2);
-            if (t == 1) memcpy(no + j * w, l, w * 2);
-            for (int i = 0; t == 2 && i < w; i++) {
-                int N = no[j * w + i], B = l[i], al = 255 - (((B >> 5 & 63) - (N >> 5 & 63)) * 255 + 31) / 63;
-                if (al > 255) al = 255;
-                an_im[j * w + i] =
-                    al < 5 ? 0 : (u32)al << 24 | ((N & 31) * 255 / 31) << 16 | ((N >> 5 & 63) * 255 / 63) << 8 | (N >> 11) * 255 / 31;
-            }
-            if (t == 2)
-                memcpy(l, av + j * w, w * 2);
-            else
-                memset(l, t ? 255 : 0, w * 2);
-        }
-        cs(0x42fee0, self, (u32)&out);
-        if (t < 2) appel(tr_colle, ecx, b + 1, 11);
-    }
-    an_.w = w;
-    an_.h = h;
-    an_.x0 = x0 - X;
-    an_.y0 = y0 - Y;
     an_.x = x;
     an_.y = y;
     an_.s = sc;
     an_.mw = mw;
     an_.mh = mh;
     an_.pret = 1;
+    an_.nb = nvu;
     an_pris = 0;
     return 1;
 }
@@ -111,6 +142,21 @@ static void an_fond(void)
     filtre(0);
     an_f = 1;
 }
+/* in a room, the scenery is made of models too: it is drawn once without what comes after the ring */
+static void scene_(void);
+static int an_fait;
+static void an_piece(void)
+{
+    an_fait = 0;
+    if (!pi_m || !an_.pret || (an_pris && !neuf) || an_.nb <= 0 || an_.nb > nvu) return;
+    int n = nvu;
+    nvu = an_.nb;
+    an_fait = 1;
+    scene_();
+    nvu = n;
+    pglBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    an_fond();
+}
 static void an_publie(Tr *s)
 {
     if (!neuf && an_pris) an_.pret = 0; /* no ring in this frame */
@@ -119,10 +165,8 @@ static void an_publie(Tr *s)
     if (!s->an) return;
     if (!s->at[0]) glGenTextures(3, s->at);
     pglActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, s->at[0]);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, an_.w, an_.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, an_im);
-    filtre(0);
+    s->a_p[1] = an_.ph;
+    s->a_p[0] = neuf ? an_.ph : an_.ph0;
     if (an_.mw) {
         glBindTexture(GL_TEXTURE_2D, s->at[1]);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -136,12 +180,12 @@ static void an_publie(Tr *s)
     s->a_x = an_.x;
     s->a_y = an_.y;
     s->a_s = an_.s;
-    int v[10] = {an_.w, an_.h, an_.x0, an_.y0, an_.mw, an_.mh, an_.fx, an_.fy, an_.fw, an_.fh};
+    int v[10] = {0, 0, 0, 0, an_.mw, an_.mh, an_.fx, an_.fy, an_.fw, an_.fh};
     memcpy(s->a_v, v, sizeof v);
     if (neuf) an_f = 0;
 }
 /* display thread: cx, cy = mouse; X, Y, r = place and scale of the scene; t = scene shown */
-static void an_dessine(Tr *s, float cx, float cy, float X, float Y, float r, GLuint t, int b)
+static void an_dessine(Tr *s, float ph, float cx, float cy, float X, float Y, float r, GLuint t, GLuint fo, int b)
 {
     if (!s->an) return;
     if (!an_pr) {
@@ -149,8 +193,18 @@ static void an_dessine(Tr *s, float cx, float cy, float X, float Y, float r, GLu
             "#version 130\nvoid main(){gl_Position=ftransform();}",
             "#version 130\nuniform sampler2D a,m,f,s;uniform vec4 A;uniform vec4 I;uniform vec4 E;uniform vec4 M;uniform vec4 F;uniform "
             "vec4 "
-            "G;out vec4 c;void main(){vec2 P=vec2(gl_FragCoord.x-G.x,G.z-(gl_FragCoord.y-G.y));ivec2 i=ivec2(floor((P-A.xy)/A.z-I.zw));"
-            "if(any(lessThan(i,ivec2(0)))||any(greaterThanEqual(i,ivec2(I.xy))))discard;c=texelFetch(a,i,0);if(c.a<.01)discard;"
+            "G;out vec4 c;"
+            /* place of point k of the ring at turn u, on its ellipse */
+            "vec2 C(float u,int k){float t=radians((u-7.55)*5.625+90.*float(k-1));return vec2(19.7+16.4*cos(t),19.+10.8*sin(t));}"
+            "bool D(vec2 g,vec2 m){return all(lessThan(abs(g-m),vec2(3.6,3.)));}"
+            "vec4 T(vec2 g,int n){ivec2 i=ivec2(floor(g))+2;if(any(lessThan(i,ivec2(0)))||any(greaterThanEqual(i,ivec2(42))))return "
+            "vec4(0.);"
+            "return texelFetch(a,ivec2(i.x,i.y+42*n),0);}"
+            "void main(){vec2 P=vec2(gl_FragCoord.x-G.x,G.z-(gl_FragCoord.y-G.y)),g=(P-A.xy)/(A.z*A.w)+19.;"
+            "float r=floor(I.x+.5);int n=int(mod(r,16.));c=vec4(0.);bool l=false;"
+            /* the points move without being redrawn; the line comes from a picture that has no point there */
+            "for(int k=0;k<4;k++){vec2 m=C(I.x,k),o=C(r,k);if(D(g,m)&&c.a<.01)c=T(g-m+o,n);if(D(g,o))l=true;}"
+            "if(c.a<.01)c=T(g,l?(n+8)%16:n);if(c.a<.01)discard;"
             "vec2 e=(P-E.xy)/E.z;if(M.z>0.){vec2 "
             "q=(floor(e/A.z)+.5-M.xy)/A.w+M.z*.5;if(texelFetch(m,ivec2(clamp(floor(q),vec2(0),vec2(M.z-1."
             "))),0).r>.5)discard;}ivec2 w=ivec2(floor(e)-F.xy);if(all(greaterThanEqual(w,ivec2(0)))&&all(lessThan(w,ivec2(F.zw)))){vec3 "
@@ -170,17 +224,17 @@ static void an_dessine(Tr *s, float cx, float cy, float X, float Y, float r, GLu
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     pglUseProgram(an_pr);
     pglUniform4f(an_u[0], floorf(x + .5f), floorf(y + .5f), k, s->a_s);
-    pglUniform4f(an_u[1], v[0], v[1], v[2], v[3]);
+    pglUniform4f(an_u[1], ph, 0, 0, 0);
     pglUniform4f(an_u[2], X, Y, r, 0);
     pglUniform4f(an_u[3], s->a_x, s->a_y, v[4], v[5]);
-    pglUniform4f(an_u[4], v[6], v[7], v[8], v[9]);
+    pglUniform4f(an_u[4], v[6], v[7], fo ? v[8] : 0, v[9]);
     pglUniform4f(an_u[5], s->vx, b, s->h, 0);
-    GLuint tt[4] = {s->at[0], s->at[1], s->at[2], t};
+    GLuint tt[4] = {an_at, s->at[1], fo, t};
     for (int i = 3; i >= 0; i--) {
         pglActiveTexture(GL_TEXTURE0 + i);
         glBindTexture(GL_TEXTURE_2D, tt[i]);
     }
-    float x0 = x + v[2] * k - 2, y0 = y + v[3] * k - 2, x1 = x0 + v[0] * k + 4, y1 = y0 + v[1] * k + 4;
+    float m = 22 * s->a_s * k + 2, x0 = x - m, y0 = y - m, x1 = x + m, y1 = y + m;
     glBegin(GL_TRIANGLE_STRIP);
     glVertex2f(x0, y0);
     glVertex2f(x1, y0);
