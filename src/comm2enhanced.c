@@ -1,4 +1,4 @@
-/* comm2enhanced - https://github.com/Ataraxsys/comm2enhanced - MIT licence, see LICENSE */
+/* Commandos 2 Enhanced - https://github.com/Ataraxsys/Commandos-2-Enhanced - MIT licence, see LICENSE */
 #include <emmintrin.h>
 /* Commandos 2: characters redrawn in high resolution (OpenGL) on top of the game's 2D picture. */
 #include <windows.h>
