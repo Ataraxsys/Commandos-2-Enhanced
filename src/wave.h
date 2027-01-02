@@ -181,7 +181,7 @@ static void on_dessine(float a, int ord)
         filtre(1);
     }
     float k = (float)vw / W, z = ca_z * k;
-    /* by default, exactly what the game draws, whose points follow the wave; fine_waves: the points of the 3D rendering around it */
+    /* by default, exactly what the game draws, whose points follow the wave; fine_effects: the points of the 3D rendering around it */
     float P = on_fin ? pas3(ca_z, 1) : 1, gx = 0, gy = 0;
     if (on_fin && mapok && mzo != 1.f && fabsf(ca_z - mzo) < .01f) {
         gx = phase(-(msx + mox) * mzo, P);

@@ -101,7 +101,7 @@ A whole interior in 4K, with `render_3d=9900`:
 
 ![Interior in 4K, max 3D level](images/interior_4k.jpg)
 
-The sniper scope:
+The sniper scope, with `fine_effects=1`:
 
 ![Sniper scope](images/sniper_scope.jpg)
 
@@ -119,9 +119,10 @@ The graphics settings are in the game under Options > Graphics options. They are
 | `filter_textures`, `filter_3d`, `filter_2d` | `0` off, `1` linear, `2` sharp bilinear (default), `3` FSR 1 |
 | `smooth_movement` | `1` characters move at the screen refresh rate (default), `0` at 25 fps |
 | `hd_pause_menu` | `1` pause menu at the game's resolution (default), `0` in 640x480 |
-| `fine_waves` | `0` noise and explosion waves with the pixels of the 2001 game (default), `1` as fine as `render_3d` |
+| `fine_effects` | noise and explosion waves, sniper scopes, binoculars: `0` with the pixels of the 2001 game (default), `1` as fine as `render_3d` |
+| `zoom_to_cursor` | `0` the mouse wheel zooms towards the middle of the screen (default), `1` towards the cursor |
 
-The last three are only in the file. Restart the game after changing them.
+The last four are only in the file. Restart the game after changing them.
 
 In the game, the sliders for 3D rendering, interface size and cursor size have 22 steps in every resolution above 640x480, up to the largest value that resolution allows.
 

@@ -424,10 +424,11 @@ static void vignette(u32 ecx)
 static float ca_x, ca_y, ca_z;
 static u32 ca_g;
 static int ca_ok, ca_id; /* camera of the current frame */
+static int lo_n; /* scopes of enemy snipers in this frame */
 static void nouvelle(void)
 {
     if (neuf) {
-        neuf = 0;
+        neuf = lo_n = 0;
         ca_ok = 0;
         pi_m = 0;
         ca_id++;
@@ -1596,6 +1597,8 @@ static int immerge(u8 *b, Mod *m, u8 **r)
     return 1;
 }
 static int ui_cur = -1;
+static int ju_on, ju_hd, ju_vu; /* binoculars on the small view; fine_effects: distorted by ju_dessine after the 3D rendering; there */
+static void ju_dessine(int base, int X, int Y, int LX, int LY), ju_oubli(void);
 /* parts removed by the game from the sprite (soldier at a window: his legs are not there): the model covers them, the sprite is empty
  * there. Only areas containing a full 2x2 square count; an edge or thin detail that differs is not a cut. Computed once per sprite, all the
  * new ones of a frame together on several cores; m->nc = number of removed pixels, m->jb = what the sprite covers */
@@ -1607,11 +1610,11 @@ __attribute__((target("sse2,fpmath=sse"), force_align_arg_pointer, noinline)) st
     Mod *m = cm_[k_];
     if (!m || !m->jb) return;
     u8 *b = m->jb;
-    int w = m->w, h = m->h, taille = w * h, n = 0, *pl = 0;
+    int w = m->w, h = m->h, taille = w * h, n = 0, *pl = 0, plein = 0;
     m->jb = 0;
     m->nc = -1;
     if (w < 4 || h < 4) return;
-    for (int i = 0; i < taille; i++) b[i] = b[i] != 0; /* 1 in the sprite, 2 in the model */
+    for (int i = 0; i < taille; i++) plein += b[i] = b[i] != 0; /* 1 in the sprite, 2 in the model */
     float ox = (int)m->ox - .5f, oy = (int)m->oy - .5f; /* character origin -> sprite corner, same as the renderer */
     for (int k = 0; k < m->nl; k++) {
         if (!m->l[k].tex) continue;
@@ -1660,7 +1663,9 @@ __attribute__((target("sse2,fpmath=sse"), force_align_arg_pointer, noinline)) st
             }
     }
     u8 *cp = 0;
-    if (n < 6 || !(cp = calloc(1, taille))) {
+    /* large or detailed models always have a few such squares (19 on a lorry, 35 on a lantern bearer): not a cut, a soldier at a window lacks
+     * more than a hundred pixels */
+    if (n < 6 + plein / 40 || !(cp = calloc(1, taille))) {
         free(pl);
         return;
     }
@@ -2011,6 +2016,7 @@ static int an_num(u32 s, int max);
 static int nrep, rep_id = -1;
 static int so_x, so_y; /* mouse of the frame, in game pixels */
 static int anneau(u32 *a, u32 ecx);
+static int lo_cercle(u32 *a, u32 ecx);
 static int repere(u32 *a, u32 ecx)
 {
     if (TEST && ui_cur < 0 && ok((void *)a[4], 40) && GetFileAttributesA("SPR") != ~0u) {
@@ -2020,7 +2026,7 @@ static int repere(u32 *a, u32 ecx)
           ((float *)a)[1], ((float *)a)[2], ((float *)a)[3], so_x, so_y, a[7], a[9], q[0], nvu);
     }
     if (!ca_ok || ui_cur >= 0 || nvu >= 249 || !ok((void *)a[4], 40)) return 0;
-    if (anneau(a, ecx)) return 1;
+    if (lo_cercle(a, ecx) || anneau(a, ecx)) return 1;
     /* outdoors: only the ring of the selected character, the other pictures are part of the scenery */
     if (!pi_m && (*(u32 *)a[4] != 0xae6b2c || ((u32 *)a[4])[1] != 36 || ((u32 *)a[4])[2] != 26)) return 0;
     if (rep_id != ca_id) {
@@ -2168,6 +2174,7 @@ static u32 __cdecl colle(u32 *a, u32 ecx)
     if (!actif || !rc || GetCurrentThreadId() != tid || nvu >= 250) return 0;
     u32 s = a[4];
     float x = ((float *)a)[1], y = ((float *)a)[2], sc = ((float *)a)[3];
+    if (ju_on && !ju_hd && ui_cur == 7) return 0; /* seen through the binoculars: the game draws it, then they distort the whole view */
     if (!s || !ok((void *)s, 40)) return 0;
     if (*(u32 *)s == 0xafcbf4) {
         nouvelle();
@@ -2939,6 +2946,7 @@ u32 __cdecl c_ui(u32 *a, u32 ecx)
     ui_vu = 1;
     static Zone nz[80];
     int n = 0, pris = 0, nd = 0, dec[8][4];
+    ju_on = ju_hd = ju_vu = 0;
     LARGE_INTEGER t0;
     ++*(int *)(rac + 0x5c);
     u32 fin = rac + 0x4c;
@@ -2959,6 +2967,9 @@ u32 __cdecl c_ui(u32 *a, u32 ecx)
             ui_A[7][1] = q[1];
             ui_B[7][0] = floorf(q[0] * ui_s + .5f);
             ui_B[7][1] = floorf(q[1] * ui_s + .5f);
+            u32 *j = *(u32 **)(e + 0xc8);
+            ju_on = ok(j, 16) && j[3];
+            ju_hd = ju_on && on_fin;
             ui_cur = 7;
             appel(f, e, a + 1, 1);
             ui_cur = -1;
@@ -3394,6 +3405,22 @@ static int zo_vue(u32 v, u32 c, float z)
     mo_mis = *(float *)(c + 0x10);
     return 1;
 }
+/* zoom_to_cursor: when it changes the zoom, 0x5258F0 gives the camera (0x633D40) the map point to put in the middle of the view. During the
+ * wheel zoom it gets another one, so that the point under the mouse does not move */
+static int zo_cur, zo_mol;
+static void __attribute__((thiscall)) zo_centre(u32 c, float *pt, float z, u32 f)
+{
+    float q[2] = {pt[0], pt[1]}, a = *(float *)(c + 0x10), n = z > zo_max ? zo_max : z;
+    if (zo_mol && a > 0 && n > 0) {
+        int *e = (int *)c, *r = (int *)(*(u32 *)(c + 0x24) + 0x34);
+        float x = (so_ui ? so_gx : so_x + .5f) - r[0], y = (so_ui ? so_gy : so_y + .5f) - r[1];
+        if (x >= 0 && y >= 0 && x <= e[5] && y <= e[6]) {
+            q[0] = ((float *)c)[2] + x / a - (x - e[5] / 2) / n;
+            q[1] = ((float *)c)[3] + y / a - (y - e[6] / 2) / n;
+        }
+    }
+    ((void(__attribute__((thiscall)) *)(u32, float *, float, u32))0x633d40)(c, q, z, f);
+}
 static void mo_image(void)
 {
     static int va, reste, depuis = 99;
@@ -3468,7 +3495,9 @@ static void mo_image(void)
     *(u8 *)(v + 0x179) = bout;
     u32 a;
     memcpy(&a, &n, 4);
+    zo_mol = zo_cur && !(*(u8 *)(v + 0x210) & 15); /* not when the view follows someone */
     cs(0x5258f0, v, a);
+    zo_mol = 0;
     if (!dehors) cs(0x5280b0, v, 1);
     mo_mis = *(float *)(c + 0x10);
     if (bout)
@@ -3499,18 +3528,16 @@ static u8 __attribute__((thiscall)) h_act(u32 self, int a)
  * under the interface. Here the ring goes to the cursor layer and the lens is done again on the final picture, at cursor size */
 static int lu_dem, lu_on, lu_img, lu_w, lu_h;
 static float *lu_d;
-static u32 lu_src;
 u32 tr_lun;
-static int lu_table(u32 g)
+/* displacement table of a lens of the game, smoothed: for each point x, y, 1, inside or not. n: 4 scope, 8 binoculars */
+static float *lu_lit(u32 g, int n, int *pw, int *ph)
 {
     u32 a = *(u32 *)(g + 0xb0);
     if (!ok((void *)a, 16)) return 0;
-    a = *(u32 *)(a + 4);
+    a = *(u32 *)(a + n);
     if (!ok((void *)a, 16)) return 0;
     u32 *im = (u32 *)*(u32 *)(a + 4);
     if (!ok(im, 0x28)) return 0;
-    if (lu_d && lu_src == (u32)im) return 1;
-    if (lu_d) return 1;
     int w = im[1], h = im[2];
     u32 *li = (u32 *)im[7];
     if (w < 8 || h < 8 || w > 256 || h > 256 || !ok(li, h * 4)) return 0;
@@ -3559,12 +3586,15 @@ static int lu_table(u32 g)
         e = t;
     }
     free(e);
-    lu_w = w;
-    lu_h = h;
-    lu_d = d;
-    lu_src = (u32)im;
-    L("scope: lens %dx%d\n", w, h);
-    return 1;
+    *pw = w;
+    *ph = h;
+    L("lens %dx%d\n", w, h);
+    return d;
+}
+static int lu_table(u32 g)
+{
+    if (!lu_d) lu_d = lu_lit(g, 4, &lu_w, &lu_h);
+    return lu_d != 0;
 }
 static u32 __attribute__((thiscall)) h_lun(u32 g, u32 vue)
 {
@@ -3823,8 +3853,28 @@ static void __attribute__((thiscall)) h_tab(u32 self)
     }
     ((void(__attribute__((thiscall)) *)(u32))tr_tab)(self);
 }
+/* wheel button. The game (0x415230) reads GetKeyState on each frame: when the system missed the release, the camera stayed in rotation until
+ * the game was started again. The button must also have been pressed in the window, and not released since: clicking again, escape or
+ * alt-tab free it */
+static int mi_bas, mi_faux;
+static int __cdecl h_touche(int k)
+{
+    int e = GetKeyState(k);
+    if (k != VK_MBUTTON || wph != hw) return e;
+    if (e >= 0)
+        mi_bas = mi_faux = 0;
+    else if (!mi_bas) {
+        if (++mi_faux == 25) L("wheel button seen as held without a click, ignored\n");
+        return 0;
+    }
+    return e;
+}
 static LRESULT CALLBACK wproc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
+    if (m == WM_MBUTTONDOWN || m == WM_MBUTTONDBLCLK)
+        mi_bas = 1;
+    else if (m == WM_MBUTTONUP || (m == WM_KEYDOWN && w == VK_ESCAPE) || (m == WM_ACTIVATE && !LOWORD(w)) || (m == WM_ACTIVATEAPP && !w))
+        mi_bas = 0;
     if ((m == WM_ACTIVATE && !LOWORD(w)) || (m == WM_ACTIVATEAPP && !w) ||
         (m == WM_SIZE && w == SIZE_MINIMIZED)) { /* alt-tab: the game (0x410fd1) and ddraw closed the screen; the focus loss is hidden from
                                                     them, the game goes on */
@@ -3905,6 +3955,7 @@ static int glinit(void)
         ntx = 0;
         en_oubli();
         rt_oubli();
+        ju_oubli();
         memset(cib, 0, sizeof cib);
         for (int i = 0; i < 4096; i++)
             while (tab[i]) oubli(tab[i]->spr);
@@ -4536,6 +4587,7 @@ static void calques(int base, int cur)
             }
         }
         if (on) cib_fin(base, X, vh - Y - LY, LX, LY);
+        if (k == 7 && ju_vu) ju_dessine(base, X, Y, LX, LY);
     }
     glViewport(0, 0, vw, vh);
 }
@@ -5075,6 +5127,7 @@ extern void h_dir(void);
 /* ================= smooth display ================= The game keeps its 25 frames/s. Each frame is stored in three parts (scene, interface,
  * cursor); a second thread assembles them at screen rate: cursor at the real mouse position, scene slid between the previous camera and the
  * new one (the uncovered strip comes from the previous frame) */
+#define LOM 128 /* largest scope lens, in map pixels */
 typedef struct {
     GLuint t[3];
     int lu;
@@ -5090,6 +5143,10 @@ typedef struct {
     int an, a_v[10];
     GLuint at[3];
     float a_x, a_y, a_s, a_p[2];
+    float gr[3]; /* grid of the map: place of a corner, size of a pixel */
+    int ln, lc[4], la[4]; /* scopes of enemy snipers: place on the map, what hides them, ring */
+    float lx[4], ly[4];
+    u8 lm[4][LOM * LOM];
 } Tr;
 static double t_pas = 1. / 240;
 static Tr tr_[4];
@@ -5235,26 +5292,37 @@ static void t_scene(Tr *s, GLuint tex, float x, float y, float z, int bord)
     t_o[2] = r;
     t_quad(tex, X, Y, X + s->w * r, Y + s->h * r, s->w, s->h, zo && op_f2, bord);
 }
-/* scope lens, centred on the cursor: reads the picture already assembled. As in the game (0x90be30), each point is the average of its
- * neighbours in the lens, at the scale of a map pixel; otherwise the enlarged pixels make shimmering squares */
-static GLuint lu_pr, lu_t[2];
+/* scope lens, centred on the cursor or on the target of an enemy sniper: reads the picture already
+ * assembled. By default on the grid of the map, one colour for each of its pixels, like the characters of the 2001 game. fine_effects: as
+ * in the game (0x90be30), each point is the average of its neighbours in the lens, at the scale of a map pixel; otherwise the enlarged
+ * pixels make shimmering squares */
+static GLuint lu_pr, lu_t[3];
 static int lu_tw, lu_th;
-static GLint lu_u[5];
-static void t_lentille(Tr *s, float cx, float cy, int b)
+static GLint lu_u[8];
+/* e: size of a point of the lens; rouge: reddened; cache: parts hidden by the scenery */
+static void t_lentille(Tr *s, float cx, float cy, int b, float e, int rouge, u8 *cache)
 {
     if (!lu_pr) {
         lu_pr = mkprog("void main(){ gl_Position=ftransform(); gl_TexCoord[0]=gl_MultiTexCoord0; }",
-                       "uniform sampler2D d,s; uniform vec4 r,q; uniform vec3 g; void main(){ vec4 m=texture2D(d,gl_TexCoord[0].xy); "
-                       "if(m.a<.5) discard; vec3 c=vec3(0.); for(int j=0;j<4;j++) for(int i=0;i<4;i++){ vec2 "
+                       "uniform sampler2D d,s,h; uniform vec4 r,q; uniform vec3 g; uniform float k; uniform vec4 G; "
+                       "vec3 C(vec2 i){return texture2D(s,clamp(G.xy+(i+.5)*G.z,vec2(.5),q.yz-.5)/r.zw).rgb;} "
+                       "void main(){ vec4 m=texture2D(d,gl_TexCoord[0].xy); "
+                       "if(m.a<.5) discard; vec3 c=vec3(0.); if(G.z>0.){ vec2 p=(gl_FragCoord.xy-r.xy+vec2(m.x,-m.y)*q.x-G.xy)/G.z-.5,i=floor(p), "
+                       "f=clamp((p-i-.5)*G.w+.5,0.,1.); c=mix(mix(C(i),C(i+vec2(1.,0.)),f.x),mix(C(i+vec2(0.,1.)),C(i+1.),f.x),f.y)*16.; } else for(int j=0;j<4;j++) for(int i=0;i<4;i++){ vec2 "
                        "o=(vec2(float(i),float(j))-1.5)*.25*g.x; vec4 n=texture2D(d,gl_TexCoord[0].xy+vec2(o.x,-o.y)*g.yz); if(n.b<.99) "
                        "n=m; vec2 p=clamp(gl_FragCoord.xy-r.xy+o+vec2(n.x,-n.y)*q.x,vec2(.5),q.yz-.5); c+=texture2D(s,p/r.zw).rgb; } "
-                       "c/=16.; if(q.w>0.) c=c*.5+vec3(7./31.,0.,0.); gl_FragColor=vec4(c,1.); }");
+                       "c/=16.; if(q.w>0.) c=c*.5+vec3(7./31.,0.,0.); gl_FragColor=vec4(c,1.-k*texture2D(h,gl_TexCoord[0].xy).a); }");
         lu_u[0] = pglGetUniformLocation(lu_pr, "d");
         lu_u[1] = pglGetUniformLocation(lu_pr, "s");
         lu_u[2] = pglGetUniformLocation(lu_pr, "r");
         lu_u[3] = pglGetUniformLocation(lu_pr, "q");
         lu_u[4] = pglGetUniformLocation(lu_pr, "g");
-        glGenTextures(2, lu_t);
+        lu_u[5] = pglGetUniformLocation(lu_pr, "h");
+        lu_u[6] = pglGetUniformLocation(lu_pr, "k");
+        lu_u[7] = pglGetUniformLocation(lu_pr, "G");
+        glGenTextures(3, lu_t);
+        glBindTexture(GL_TEXTURE_2D, lu_t[2]);
+        filtre(0);
         lu_tw = 0;
         glBindTexture(GL_TEXTURE_2D, lu_t[0]);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
@@ -5263,8 +5331,10 @@ static void t_lentille(Tr *s, float cx, float cy, int b)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
     }
-    float e = s->le, x = cx - (lu_w / 2 + .5f) * e, y = cy - (lu_h / 2 + .5f) * e, X = x + lu_w * e, Y = y + lu_h * e;
-    int x0 = (int)floorf(x), y0 = (int)floorf(y), x1 = (int)ceilf(X), y1 = (int)ceilf(Y);
+    float x = cx - (lu_w / 2 + .5f) * e, y = cy - (lu_h / 2 + .5f) * e, X = x + lu_w * e, Y = y + lu_h * e;
+    float pas = s->cam && !on_fin ? s->gr[2] * s->w / s->W * t_o[2] : 0; /* map pixel, in pixels of the screen */
+    int bo = (int)ceilf(pas);
+    int x0 = (int)floorf(x) - bo, y0 = (int)floorf(y) - bo, x1 = (int)ceilf(X) + bo, y1 = (int)ceilf(Y) + bo;
     if (x0 < 0) x0 = 0;
     if (y0 < 0) y0 = 0;
     if (x1 > s->w) x1 = s->w;
@@ -5284,18 +5354,33 @@ static void t_lentille(Tr *s, float cx, float cy, int b)
     pglUniform1i(lu_u[0], 0);
     pglUniform1i(lu_u[1], 1);
     pglUniform4f(lu_u[2], sx, sy, lu_tw, lu_th);
-    pglUniform4f(lu_u[3], e, w, h, s->lu == 2);
+    pglUniform4f(lu_u[3], e, w, h, rouge);
+    pglUniform1i(lu_u[5], 2);
+    pglUniform1f(lu_u[6], cache != 0);
+    pglUniform4f(lu_u[7], t_o[0] + s->gr[0] * s->w / s->W * t_o[2] - x0, y1 - t_o[1] - s->gr[1] * s->h / s->H * t_o[2], pas,
+                 op_f2 == 0 ? 1e6f : op_f2 == 1 ? 1 : pas);
     {
         float g = s->cam ? s->z * s->w / s->W : 0;
         if (g < e) g = e;
         if (g > 12) g = 12;
         pglUniform3f(lu_u[4], g, 1 / (e * lu_w), 1 / (e * lu_h));
     }
+    if (cache) {
+        pglActiveTexture(GL_TEXTURE0 + 2);
+        glBindTexture(GL_TEXTURE_2D, lu_t[2]);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_ALPHA, lu_w, lu_h, 0, GL_ALPHA, GL_UNSIGNED_BYTE, cache);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    }
     pglActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, lu_t[1]);
     pglActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, lu_t[0]);
-    glDisable(GL_BLEND);
+    if (cache) {
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    } else
+        glDisable(GL_BLEND);
     glBegin(GL_TRIANGLE_STRIP);
     glTexCoord2f(0, 0);
     glVertex2f(x, y);
@@ -5308,11 +5393,14 @@ static void t_lentille(Tr *s, float cx, float cy, int b)
     glEnd();
     pglUseProgram(0);
     glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 }
 /* returns 0 if nothing changed since last time */
 static int mv_on = 1, mv_prevu;
 #include "rain.h"
 #include "ring.h"
+#include "scope.h"
+#include "binoculars.h"
 #include "wave.h"
 static int t_compose(int force)
 {
@@ -5343,7 +5431,7 @@ static int t_compose(int force)
         }
     }
     float av = 1; /* progress between the last two frames */
-    if ((s->np[0] || s->np[1]) && t_prec >= 0) {
+    if ((s->np[0] || s->np[1] || s->ln) && t_prec >= 0) {
         av = (float)((t - t_t0) / t_T);
         av = av < 0 ? 0 : av > 1 ? 1 : av;
     }
@@ -5425,6 +5513,7 @@ static int t_compose(int force)
     }
     if (s->cur) an_dessine(s, ph, s->bx * s->w / s->W + dx, s->by * s->h / s->H + dy, t_o[0], t_o[1], t_o[2], vu_s, fo_s, b);
     pl_dessine(s, av);
+    lo_affiche(s, p_, av, x, y, z, b);
     if (s->bd > 0) {
         glClearColor(0, 0, 0, 1);
         glScissor(s->vx, b, s->w, s->bd);
@@ -5436,7 +5525,7 @@ static int t_compose(int force)
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     if (s->ui) t_quad(s->t[1], 0, 0, s->w, s->h, s->w, s->h, 0, 0);
-    if (s->cur && s->lu && lu_d) t_lentille(s, s->bx * s->w / s->W + dx, s->by * s->h / s->H + dy, b);
+    if (s->cur && s->lu && lu_d) t_lentille(s, s->bx * s->w / s->W + dx, s->by * s->h / s->H + dy, b, s->le, s->lu == 2, 0);
     if (s->cur) t_quad(s->t[2], dx, dy, dx + s->w, dy + s->h, s->w, s->h, 0, 0);
     glDisable(GL_BLEND);
     glDisable(GL_SCISSOR_TEST);
@@ -5550,7 +5639,7 @@ static void __cdecl attente(float ms)
 }
 static void t_lance(void)
 {
-    lu_pr = an_pr = an_tf = 0;
+    lu_pr = an_pr = an_tf = lo_pr = lo_t = 0;
     LARGE_INTEGER q;
     QueryPerformanceFrequency(&q);
     t_f = (double)q.QuadPart;
@@ -6106,9 +6195,10 @@ static void rt_vues(int ti, double t0, int mode)
     double *co = &couts[mode - 1], *lat = &lats[mode - 1], cout = *co, deb = heure();
     int faits = 0, der = 0, re = 0;
     /* with points as fine as the game's pixels, the picture of a character depends on its place on the common grid: a moving one is
-     * drawn again for each view, otherwise it could only jump by whole pixels and would tremble */
+     * drawn again for each view, otherwise it could only jump by whole pixels and would tremble. The same when the scenery half hides it
+     * (a lorry behind a tree): what hides it is then part of its picture, and would move with it */
     for (int i = 0; mode == 2 && i < n; i++)
-        re |= fe_c[i].mob = mv_[i].a >= 0 || (fe_c[i].on && fe_c[i].p <= 1.01f && (mv_[i].dx != 0 || mv_[i].dy != 0));
+        re |= fe_c[i].mob = mv_[i].a >= 0 || (fe_c[i].on && (fe_c[i].p <= 1.01f || (vu[i].demi && vu[i].mw)) && (mv_[i].dx != 0 || mv_[i].dy != 0));
     double budget = T * .4;
     if (mode == 2) { /* only the time the game does not use */
         budget = (at_ms * .001 + passe) * .8;
@@ -6291,7 +6381,7 @@ static void pa_oubli(void);
 static void rt_oubli(void)
 {
     vb_oubli();
-    fd_t = fd_f = an_at = 0;
+    fd_t = fd_f = an_at = lo_t = 0;
     sol_neuf = 1;
     pa_oubli();
     fd_w = sb_w = 0;
@@ -6399,6 +6489,14 @@ static void presente(void)
         s->by = ui_B[5][1];
         s->lu = s->ui && uion == 1 && W > 640 && !pa && !pr_ ? lu_on : 0;
         s->le = cu_s * vw / W;
+        s->ln = s->cam && !pa ? lo_n : 0;
+        {
+            int g = mapok && fabsf(mzo - ca_z) < .01f;
+            s->gr[0] = g ? -(msx + mox) * mzo : ca_x;
+            s->gr[1] = g ? -(msy + moy) * mzo : ca_y;
+            s->gr[2] = ca_z;
+        }
+        lo_publie(s);
         t_range(s->t[0]);
         if (s->ui) {
             glDisable(GL_STENCIL_TEST);
@@ -6940,13 +7038,14 @@ static void op_lit(void)
     static const struct {
         const char *n;
         int *v, max;
-    } r[6] = {{"filter_textures", &op_ft, 3}, {"filter_3d", &op_f3, 3},     {"filter_2d", &op_f2, 3},
-              {"smooth_movement", &mv_on, 1}, {"hd_pause_menu", &pa_op, 1}, {"fine_waves", &on_fin, 1}};
+    } r[8] = {{"filter_textures", &op_ft, 3}, {"filter_3d", &op_f3, 3},     {"filter_2d", &op_f2, 3},
+              {"smooth_movement", &mv_on, 1}, {"hd_pause_menu", &pa_op, 1}, {"fine_waves", &on_fin, 1}, /* its name in version 2.0 */
+              {"fine_effects", &on_fin, 1},   {"zoom_to_cursor", &zo_cur, 1}};
     while (fgets(li, sizeof li, f)) {
         if (sscanf(li, " %31[^ =\t\r\n]%*[ =\t]%d", n, &v) != 2 || n[0] == ';' || n[0] == '#' || n[0] == '[') continue;
         for (int k = 0; k < NCO; k++)
             if (!strcmp(n, co_nom[k])) co_v[k] = v != 0;
-        for (int k = 0; k < 6; k++)
+        for (int k = 0; k < 8; k++)
             if (!strcmp(n, r[k].n) && v >= 0 && v <= r[k].max) *r[k].v = v;
         if (!strcmp(n, "resolution") && (e = strpbrk(li, "xX")))
             for (int i = 0; i < 7; i++)
@@ -6977,8 +7076,10 @@ static void op_ecrit(void)
         "0 = off, 1 = linear, 2 = sharp bilinear, 3 = FSR\nfilter_textures=%d\nfilter_3d=%d\nfilter_2d=%d\n"
         "; Characters and vehicles move at the screen's refresh rate: 1 = on, 0 = off\nsmooth_movement=%d\n"
         "; Pause menu over the mission at the game resolution: 1 = on, 0 = off (640x480), applied at next start\nhd_pause_menu=%d\n"
-        "; Noise and explosion waves: 0 = pixels of the original game, 1 = as fine as render_3d, applied at next start\nfine_waves=%d\n",
-        op_rendu, op_ui, op_cu, op_ft, op_f3, op_f2, mv_on, pa_op, on_fin);
+        "; Noise and explosion waves, sniper scopes, binoculars: 0 = pixels of the original game, 1 = as fine as render_3d, applied at next "
+        "start\nfine_effects=%d\n"
+        "; Mouse wheel zoom: 0 = towards the middle of the screen, 1 = towards the cursor, applied at next start\nzoom_to_cursor=%d\n",
+        op_rendu, op_ui, op_cu, op_ft, op_f3, op_f2, mv_on, pa_op, on_fin, zo_cur);
     fprintf(f, "\n; Optional changes to the base game: 1 = on, 0 = off, applied at next start.\n; Multiplayer: all players should use the "
                "same values.\n");
     for (int k = 0; k < NCO; k++)
@@ -7270,7 +7371,8 @@ static void souffle_pose(void)
  * skipped when it gave up */
 extern void h_lentille(void), h_lentille_vue(void);
 __asm__(
-    ".globl _h_lentille\n_h_lentille:\n movl $0,_len_vu\n addl $4,%esp\n movl $0x90c970,%eax\n call *%eax\n cmpl $0,_len_vu\n jne 1f\n "
+    ".globl _h_lentille\n_h_lentille:\n pushal\n pushl %edi\n pushl %esi\n pushl %ebp\n call _c_lentille\n addl $12,%esp\n testl %eax,%eax\n "
+    "popal\n jz 2f\n addl $20,%esp\n pushl $0x94809d\n ret\n2: movl $0,_len_vu\n addl $4,%esp\n movl $0x90c970,%eax\n call *%eax\n cmpl $0,_len_vu\n jne 1f\n "
     "pushl $0x94809d\n ret\n1: pushl $0x948011\n ret\n"
     ".globl _h_lentille_vue\n_h_lentille_vue:\n popl _len_ret\n movl $0x420cf0,%eax\n call *%eax\n pushl _len_ret\n testb %al,%al\n "
     "je 1f\n movl $1,_len_vu\n1: ret\n");
@@ -7337,6 +7439,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD r, void *x)
     jmp(0x470b30, h_act, 6);
     tr_tab = mktramp(0x466990, 5);
     jmp(0x466990, h_tab, 5);
+    jmp(0x415230, h_touche, 5);
     tr_colle = mktramp(0x4324b0, 6);
     jmp(0x4324b0, h_colle, 6);
     {
@@ -7380,6 +7483,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD r, void *x)
     jmp(0x51e780, h_lieu, 5);
     tr_taille = mktramp(0x634870, 5);
     jmp(0x634870, h_taille, 5);
+    if (ci_app(0x5259c4, 0x633d40, zo_centre, 0)) ci_app(0x5259c4, 0x633d40, zo_centre, 1);
     tr_pz = mktramp(0x5258f0, 5);
     jmp(0x5258f0, h_pz, 5);
     tr_ea1 = mktramp(0x97a8c0, 6);
@@ -7412,6 +7516,10 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD r, void *x)
         if (!memcmp((void *)0x452b40, v, 6)) {
             tr_lun = mktramp(0x452b40, 6);
             jmp(0x452b40, h_lun, 6);
+            if (!memcmp((void *)0x655950, "\x53\x8b\xd9\x56\x8b\x43\x0c", 7)) {
+                tr_jum = mktramp(0x655950, 7);
+                jmp(0x655950, h_jum, 7);
+            }
         } else
             L("scope: unexpected code, left as is\n");
     }
